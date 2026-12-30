@@ -1,0 +1,3278 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>SHORT TRACK: APEX (쇼트트랙: 에이펙스)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #091526;
+      color: #f8fafc;
+      touch-action: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    }
+    #stageWrap {
+      position: fixed;
+      inset: 0;
+      width: 100dvw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #091526;
+    }
+    #glCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #minimapCanvas {
+      position: fixed;
+      z-index: 15;
+      pointer-events: none;
+      display: block;
+    }
+    .glass {
+      background: rgba(10, 20, 38, 0.78);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.26);
+    }
+    /* See-through HUD & touch controls so the ice stays visible underneath */
+    .glass-lite {
+      background: rgba(9, 18, 34, 0.56);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border: 1px solid rgba(148, 163, 184, 0.26);
+    }
+    .glass-touch {
+      background: rgba(9, 18, 34, 0.36);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      border: 1.5px solid rgba(148, 163, 184, 0.36);
+    }
+    /* Disable expensive GPU backdrop-filter readback over WebGL on mobile/touch devices */
+    @media (pointer: coarse), (max-width: 1024px) {
+      .glass-lite {
+        background: rgba(9, 18, 34, 0.70);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+      }
+      .glass-touch {
+        background: rgba(9, 18, 34, 0.44);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+      }
+    }
+    .safe-top {
+      padding-top: max(6px, env(safe-area-inset-top));
+    }
+    .safe-bottom {
+      padding-bottom: max(10px, env(safe-area-inset-bottom));
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    @keyframes cornerPulse {
+      0%, 100% {
+        box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.65), inset 0 0 14px rgba(56, 189, 248, 0.22);
+        border-color: rgba(56, 189, 248, 0.95);
+      }
+      50% {
+        box-shadow: 0 0 0 9px rgba(56, 189, 248, 0), inset 0 0 22px rgba(56, 189, 248, 0.48);
+        border-color: rgba(125, 211, 252, 1);
+      }
+    }
+    .corner-hint {
+      animation: cornerPulse 1.05s infinite ease-in-out;
+    }
+    #btnCrossHold.active-hold {
+      background: rgba(14, 165, 233, 0.50);
+      border-color: rgba(125, 211, 252, 0.98);
+      transform: scale(0.96);
+    }
+    #dragPad {
+      touch-action: none;
+    }
+    /* Comfortable thumb-friendly sizing in mobile landscape (short viewport height) */
+    @media (max-height: 500px) {
+      .safe-top {
+        padding-top: max(5px, env(safe-area-inset-top));
+      }
+      .safe-bottom {
+        padding-bottom: max(8px, env(safe-area-inset-bottom));
+      }
+      #btnCrossHold {
+        height: 82px !important;
+        width: 122px !important;
+      }
+      #dragPad {
+        height: 82px !important;
+        width: 224px !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+      }
+      #dragTrack {
+        height: 44px !important;
+      }
+      #dragThumb {
+        height: 36px !important;
+        width: 52px !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="stageWrap">
+    <canvas id="glCanvas"></canvas>
+    <canvas id="minimapCanvas" class="hidden"></canvas>
+
+    <!-- Top HUD -->
+    <div id="hud" class="hidden fixed top-0 left-0 right-0 z-20 pointer-events-none safe-top px-2.5 sm:px-4">
+      <div class="max-w-6xl mx-auto flex items-start justify-between gap-2">
+        <!-- Left: Unified Compact Telemetry + Slim Gauges -->
+        <div class="glass-lite rounded-xl sm:rounded-2xl px-3 py-1.5 sm:px-3.5 sm:py-2 flex flex-col gap-1 shadow-lg pointer-events-auto min-w-0">
+          <!-- Row 1: Rank / Lap / Speed / Time / Optional FPS -->
+          <div class="flex items-center gap-2 sm:gap-3.5 leading-none">
+            <div class="flex items-baseline gap-1">
+              <span class="text-[9px] sm:text-[10px] text-slate-400 font-bold hidden sm:inline">순위</span>
+              <span id="hudRank" class="text-sm sm:text-lg font-black text-sky-300 tabular-nums">1<span class="text-[10px] sm:text-xs font-bold text-slate-300">/4</span></span>
+            </div>
+            <div class="h-3.5 w-px bg-slate-600/70"></div>
+            <div class="flex items-baseline gap-1">
+              <span class="text-[9px] sm:text-[10px] text-slate-400 font-bold">L</span>
+              <span id="hudLap" class="text-xs sm:text-base font-extrabold text-white tabular-nums">1/9</span>
+            </div>
+            <div class="h-3.5 w-px bg-slate-600/70"></div>
+            <div class="flex items-baseline gap-0.5">
+              <span id="hudSpeed" class="text-xs sm:text-base font-black text-emerald-300 tabular-nums">0.0</span>
+              <span class="text-[9px] sm:text-[10px] text-slate-400 font-semibold">km/h</span>
+            </div>
+            <div class="h-3.5 w-px bg-slate-600/70 hidden sm:block"></div>
+            <div id="hudTime" class="text-[11px] sm:text-sm font-bold text-slate-200 tabular-nums hidden sm:block">00:00.00</div>
+            <div id="hudFpsBadge" class="hidden px-1.5 py-0.5 rounded-md bg-slate-900/85 border border-emerald-400/50 text-[10px] sm:text-xs font-black text-emerald-300 tabular-nums">60 FPS</div>
+          </div>
+
+          <!-- Row 2: Slim Stamina & Push/Recovery Micro-Bars + State -->
+          <div class="flex items-center gap-2">
+            <span id="hudStateTag" class="text-[10px] sm:text-[11px] font-extrabold text-sky-300 truncate max-w-[96px] sm:max-w-[130px]">글라이딩</span>
+            <div class="flex items-center gap-1.5 flex-1 min-w-[84px] sm:min-w-[140px]">
+              <div class="flex-1 flex flex-col gap-0.5">
+                <div class="w-full h-1.5 bg-slate-900/80 rounded-full overflow-hidden" title="근지구력">
+                  <div id="hudStaminaBar" class="h-full bg-gradient-to-r from-amber-400 via-emerald-400 to-sky-400 transition-all duration-75" style="width:100%"></div>
+                </div>
+                <div class="w-full h-1 bg-slate-900/80 rounded-full overflow-hidden" title="푸시 신전 / 리커버리">
+                  <div id="hudPushBar" class="h-full bg-gradient-to-r from-sky-400 to-fuchsia-400 transition-all duration-75" style="width:0%"></div>
+                </div>
+              </div>
+              <span id="hudStaminaVal" class="text-[9px] sm:text-[10px] font-bold text-slate-300 tabular-nums hidden sm:inline">100%</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Comfortable Tappable Quick Buttons + Collapsible Settings Drawer (Inline on Desktop) -->
+        <div class="relative flex items-center gap-1.5 pointer-events-auto shrink-0">
+          <button id="btnCamHud" class="glass-lite hover:bg-slate-800/80 active:scale-95 text-xs font-bold px-3 py-2 min-h-[38px] rounded-xl text-slate-100 transition flex items-center gap-1" title="카메라 시점 변경 (C)">
+            <span>🎥</span><span id="camLabelText" class="hidden sm:inline">3D 추격</span>
+          </button>
+          <button id="btnResetHud" class="glass-lite hover:bg-slate-800/80 active:scale-95 text-xs font-bold px-3 py-2 min-h-[38px] rounded-xl text-amber-300 transition flex items-center gap-1" title="레이스 리셋 (R)">
+            <span>↺</span><span class="hidden sm:inline">리셋</span>
+          </button>
+          <button id="btnSettingsToggle" class="lg:hidden glass-lite hover:bg-slate-800/80 active:scale-95 text-sm font-bold px-3 py-2 min-h-[38px] rounded-xl text-slate-100 transition" title="설정 메뉴">
+            ⚙️
+          </button>
+
+          <!-- Collapsible on Mobile/Tablet (< lg), Always Inline on Desktop (lg:flex) -->
+          <div id="hudSettingsPanel" class="hidden lg:flex flex-col lg:flex-row items-stretch lg:items-center gap-1.5 absolute lg:static right-0 top-full mt-1.5 lg:mt-0 glass lg:bg-transparent lg:backdrop-blur-none lg:border-0 p-2.5 lg:p-0 rounded-2xl lg:rounded-none shadow-2xl lg:shadow-none min-w-[164px] lg:min-w-0 z-30">
+            <div class="flex items-center justify-between text-xs text-slate-400 font-bold px-1.5 pb-1 border-b border-slate-700/70 lg:hidden">
+              <span>기록</span>
+              <span id="hudTimeMobile" class="text-slate-200 tabular-nums">00:00.00</span>
+            </div>
+            <button id="btnAssistHud" class="glass-lite hover:bg-slate-800/80 active:scale-95 text-xs font-bold px-3 py-2.5 lg:py-2 rounded-xl text-emerald-300 text-left lg:text-center transition">어시스트 ON</button>
+            <button id="btnBlockDqHud" class="glass-lite hover:bg-slate-800/80 active:scale-95 text-xs font-bold px-3 py-2.5 lg:py-2 rounded-xl text-slate-300 text-left lg:text-center transition">블록실격 OFF</button>
+            <button id="btnAudioHud" class="glass-lite hover:bg-slate-800/80 active:scale-95 text-xs font-bold px-3 py-2.5 lg:py-2 rounded-xl text-sky-200 text-left lg:text-center transition">🔊 소리 ON</button>
+            <button id="btnFpsHud" class="glass-lite hover:bg-slate-800/80 active:scale-95 text-xs font-bold px-3 py-2.5 lg:py-2 rounded-xl text-slate-300 text-left lg:text-center transition">📊 FPS OFF</button>
+            <button id="btnFullscreenHud" class="glass-lite hover:bg-slate-800/80 active:scale-95 text-xs font-bold px-3 py-2.5 lg:py-2 rounded-xl text-slate-100 text-left lg:text-center transition">⛶ 전체화면</button>
+            <button id="btnMenuHud" class="glass-lite hover:bg-slate-800/80 active:scale-95 text-xs font-bold px-3 py-2.5 lg:py-2 rounded-xl text-slate-300 text-left lg:text-center transition">메인 메뉴</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Center Notice Toast -->
+      <div class="mt-1.5 flex justify-center">
+        <div id="noticeToast" class="opacity-0 transition-opacity duration-200 glass-lite rounded-full px-3.5 py-1 text-xs font-extrabold text-amber-200 shadow-md">
+          알림
+        </div>
+      </div>
+    </div>
+
+    <!-- Countdown Banner -->
+    <div id="countdownBanner" class="hidden fixed inset-0 z-25 pointer-events-none flex items-center justify-center">
+      <div id="countdownText" class="text-6xl sm:text-8xl font-black italic tracking-tight text-white drop-shadow-[0_6px_28px_rgba(56,189,248,0.85)]">3</div>
+    </div>
+
+    <!-- Comfortable Two-Hand Controls (Play Mode) -->
+    <div id="touchControls" class="hidden fixed bottom-0 left-0 right-0 z-20 pointer-events-none safe-bottom px-3 sm:px-6">
+      <div class="max-w-5xl mx-auto flex items-end justify-between gap-3">
+        <!-- Left Hand: Thumb-Friendly Corner Crossover Hold Button -->
+        <button id="btnCrossHold" class="pointer-events-auto glass-touch rounded-3xl w-32 h-24 sm:w-40 sm:h-28 flex flex-col items-center justify-center gap-1 shadow-xl border-sky-400/55 transition">
+          <span class="text-base sm:text-xl font-black text-sky-300 tracking-tight leading-none">코너 크로스</span>
+          <span class="text-[11px] sm:text-xs font-bold text-slate-200/90 leading-tight">누르고 유지 · SPACE</span>
+        </button>
+
+        <!-- Center Keyboard Hint (Desktop Only) -->
+        <div class="hidden lg:flex glass-lite rounded-2xl px-3.5 py-2 text-xs text-slate-300 font-semibold items-center gap-2.5 mb-1">
+          <span><b class="text-sky-300">A/←</b> 오른발 푸시</span>
+          <span class="text-slate-600">|</span>
+          <span><b class="text-sky-300">D/→</b> 왼발 푸시·언더</span>
+          <span class="text-slate-600">|</span>
+          <span><b class="text-amber-300">SPACE</b> 코너 크로스</span>
+        </div>
+
+        <!-- Right Hand: Weight-Center Left/Right Drag Pad -->
+        <div id="dragPad" class="pointer-events-auto glass-touch rounded-3xl w-56 h-24 sm:w-72 sm:h-28 px-3 py-2 sm:px-4 sm:py-2.5 flex flex-col justify-between shadow-xl relative overflow-hidden">
+          <div class="flex items-center justify-between text-[11px] sm:text-xs font-extrabold tracking-tight leading-none">
+            <span id="dragLeftLabel" class="text-slate-100/90 transition">◀ 오른발 푸시</span>
+            <span id="dragRightLabel" class="text-slate-100/90 transition">왼발 푸시 ▶</span>
+          </div>
+          <div id="dragTrack" class="relative w-full h-11 sm:h-12 rounded-2xl bg-slate-950/55 border border-slate-500/50 flex items-center justify-center overflow-hidden">
+            <div class="absolute inset-y-1.5 left-1/2 w-px bg-slate-400/55"></div>
+            <div id="dragFill" class="absolute inset-y-0 bg-sky-400/35 pointer-events-none" style="left:50%;width:0%"></div>
+            <div id="dragThumb" class="relative z-10 w-14 h-9 sm:w-16 sm:h-10 rounded-xl bg-gradient-to-b from-sky-300 to-sky-500 shadow-[0_0_16px_rgba(56,189,248,0.7)] border border-white/65 flex items-center justify-center text-xs sm:text-sm font-black text-slate-950" style="transform:translateX(0px)">
+              ⇄
+            </div>
+          </div>
+          <div class="text-center text-[10px] sm:text-[11px] text-slate-200/85 font-semibold leading-none">좌/우 드래그 · 길게 밀면 직선 리커버리</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Single-Row Scrollable Spectate Mode Control Bar -->
+    <div id="spectateBar" class="hidden fixed bottom-0 left-0 right-0 z-20 pointer-events-none safe-bottom px-2.5">
+      <div class="max-w-3xl mx-auto glass-lite rounded-2xl p-2 flex flex-nowrap overflow-x-auto no-scrollbar items-center justify-start sm:justify-center gap-1.5 shadow-xl pointer-events-auto">
+        <button id="btnSpecPlayerCam" class="shrink-0 px-3 py-2 rounded-xl bg-sky-500/30 border border-sky-400/60 text-xs font-extrabold text-sky-100 hover:bg-sky-500/45 transition">🎥 선수 시점</button>
+        <button id="btnSpecOverview" class="shrink-0 px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-600/60 text-xs font-bold text-slate-200 hover:bg-slate-700 transition">🏟️ 전체</button>
+        <div class="shrink-0 h-5 w-px bg-slate-700 mx-0.5"></div>
+        <button data-focus="leader" class="spec-focus-btn shrink-0 px-3 py-2 rounded-xl bg-amber-500/30 border border-amber-400/70 text-xs font-extrabold text-amber-200 transition">1위</button>
+        <button data-focus="0" class="spec-focus-btn shrink-0 px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-600/60 text-xs font-bold text-slate-200 transition">YOU</button>
+        <button data-focus="1" class="spec-focus-btn shrink-0 px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-600/60 text-xs font-bold text-slate-200 transition">KOR</button>
+        <button data-focus="2" class="spec-focus-btn shrink-0 px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-600/60 text-xs font-bold text-slate-200 transition">NED</button>
+        <button data-focus="3" class="spec-focus-btn shrink-0 px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-600/60 text-xs font-bold text-slate-200 transition">CAN</button>
+        <div class="shrink-0 h-5 w-px bg-slate-700 mx-0.5"></div>
+        <button id="btnSpecPlayNow" class="shrink-0 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-black text-slate-950 transition">🏁 플레이</button>
+      </div>
+    </div>
+
+    <!-- Start Menu Overlay -->
+    <div id="startOverlay" class="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 bg-slate-950/55 backdrop-blur-sm">
+      <div class="glass rounded-3xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl border border-sky-400/30">
+        <div class="flex items-center justify-between gap-2 mb-2.5">
+          <div>
+            <div class="text-[10px] sm:text-[11px] font-black tracking-[0.2em] text-sky-400 uppercase">3D Biomechanical Skating Sim</div>
+            <h1 class="text-xl sm:text-3xl font-black italic tracking-tight text-white">SHORT TRACK: <span class="text-sky-400">APEX</span></h1>
+          </div>
+          <span class="px-2 py-1 rounded-full bg-sky-500/20 border border-sky-400/40 text-[10px] sm:text-[11px] font-extrabold text-sky-200 shrink-0">111.12m</span>
+        </div>
+
+        <p class="text-xs sm:text-sm text-slate-300 leading-relaxed mb-3.5">
+          무게중심 좌/우 이동으로 강력한 측면 푸시와 <b class="text-sky-300">직선 무릎 리커버리</b>를 구사하고, 코너에서 원심력에 맞춰 왼쪽 엉덩이를 깊숙이 넣는 <b class="text-amber-300">크로스오버 + 언더푸시</b>로 빙판을 지배하세요.
+        </p>
+
+        <!-- Race Distance -->
+        <div class="mb-3">
+          <div class="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider mb-1.5">경기 종목</div>
+          <div class="grid grid-cols-3 gap-2">
+            <button data-laps="5" class="lap-opt-btn py-2 rounded-xl border border-slate-600/70 bg-slate-900/70 text-xs font-extrabold text-slate-300 hover:border-sky-400 transition">5랩 (500m)</button>
+            <button data-laps="9" class="lap-opt-btn py-2 rounded-xl border-2 border-sky-400 bg-sky-500/25 text-xs font-black text-white shadow-md transition">9랩 (1000m)</button>
+            <button data-laps="14" class="lap-opt-btn py-2 rounded-xl border border-slate-600/70 bg-slate-900/70 text-xs font-extrabold text-slate-300 hover:border-sky-400 transition">14랩 (1500m)</button>
+          </div>
+        </div>
+
+        <!-- Options -->
+        <div class="grid grid-cols-3 gap-2 mb-3.5">
+          <div class="rounded-2xl bg-slate-900/65 border border-slate-700/70 p-2">
+            <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 mb-1">라인 어시스트</div>
+            <div class="grid grid-cols-2 gap-1">
+              <button id="optAssistOn" class="py-2 rounded-lg text-xs font-extrabold transition">ON</button>
+              <button id="optAssistOff" class="py-2 rounded-lg text-xs font-extrabold transition">OFF</button>
+            </div>
+          </div>
+          <div class="rounded-2xl bg-slate-900/65 border border-slate-700/70 p-2">
+            <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 mb-1">블록 침범</div>
+            <div class="grid grid-cols-2 gap-1">
+              <button id="optBlockDqOff" class="py-2 rounded-lg text-xs font-extrabold transition">계속</button>
+              <button id="optBlockDqOn" class="py-2 rounded-lg text-xs font-extrabold transition">실격</button>
+            </div>
+          </div>
+          <div class="rounded-2xl bg-slate-900/65 border border-slate-700/70 p-2">
+            <div class="text-[10px] sm:text-[11px] font-bold text-slate-400 mb-1">FPS 표시</div>
+            <div class="grid grid-cols-2 gap-1">
+              <button id="optFpsOff" class="py-2 rounded-lg text-xs font-extrabold transition">OFF</button>
+              <button id="optFpsOn" class="py-2 rounded-lg text-xs font-extrabold transition">ON</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Control Guide -->
+        <div class="rounded-2xl bg-slate-900/70 border border-slate-700/70 p-2.5 mb-3.5 text-[11px] text-slate-300 space-y-1">
+          <div class="font-extrabold text-sky-300">양손 조작 (무게중심 방향)</div>
+          <div>• <b class="text-white">오른손 드래그 / A·D</b>: 왼쪽=오른발 푸시, 오른쪽=왼발 푸시 (길게 밀면 직선 리커버리)</div>
+          <div>• <b class="text-white">왼손 코너 버튼 / SPACE</b>: 누른 채 좌↔우 리듬으로 크로스+언더푸시</div>
+        </div>
+
+        <!-- Primary Actions -->
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btnStartPlay" class="w-full py-3 rounded-2xl bg-gradient-to-r from-sky-400 to-cyan-400 hover:from-sky-300 hover:to-cyan-300 active:scale-[0.98] text-slate-950 font-black text-sm sm:text-base shadow-[0_0_24px_rgba(56,189,248,0.45)] transition">
+            🏁 레이스 시작
+          </button>
+          <button id="btnStartSpectate" class="w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 active:scale-[0.98] border border-slate-500/70 text-white font-extrabold text-sm sm:text-base transition">
+            👁️ 관전 모드
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Finish Overlay -->
+    <div id="finishOverlay" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+      <div class="glass rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl border border-sky-400/35 text-center">
+        <div id="finishBadge" class="inline-block px-3 py-1 rounded-full bg-amber-400/20 border border-amber-400/50 text-xs font-black text-amber-300 mb-2">RACE FINISH</div>
+        <h2 id="finishTitle" class="text-2xl font-black text-white mb-1">결승선 통과!</h2>
+        <p id="finishSub" class="text-xs text-slate-300 mb-4">코너 SPACE + A→D 리듬과 직선 리커버리를 활용해 기록을 단축해 보세요.</p>
+        <div id="finishStandings" class="space-y-1.5 mb-5 text-left"></div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="btnRetryRace" class="py-3 rounded-2xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-black text-sm transition">↺ 다시 도전</button>
+          <button id="btnFinishMenu" class="py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm transition">메인 메뉴</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Runtime Error Overlay -->
+    <div id="errorOverlay" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90">
+      <div class="glass rounded-2xl max-w-lg w-full p-5 border border-rose-500/50">
+        <div class="text-rose-400 font-black text-base mb-2">렌더링 / 실행 오류</div>
+        <pre id="errorMsg" class="text-xs text-slate-200 whitespace-pre-wrap break-all max-h-64 overflow-auto bg-slate-950/80 p-3 rounded-xl"></pre>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.addEventListener('load', () => {
+      try {
+        if (typeof THREE === 'undefined') {
+          throw new Error('Three.js 라이브러리를 불러오지 못했습니다. 네트워크 연결을 확인해 주세요.');
+        }
+
+        // ============================================================
+        // 1. CONSTANTS, MATH HELPERS & GLOBAL STATE
+        // ============================================================
+        const TRACK = {
+          straightHalf: 14.425,     // Half-length of each straight (28.85m straight)
+          cornerR: 8.5,             // Official short track nominal corner radius
+          blockR: 8.0,              // Corner apex marker block radius
+          rinkHalfX: 30.0,          // 60m rink length
+          rinkHalfZ: 15.0,          // 30m rink width
+          boardCornerR: 8.5,        // Arena board rounded corner radius
+          lapLength: 2 * 28.85 + 2 * Math.PI * 8.5 // ~111.12m
+        };
+
+        const ANKLE_ICE_Y = 0.088;
+        const THIGH_LEN = 0.44;
+        const SHIN_LEN = 0.43;
+        const UPPER_ARM_LEN = 0.30;
+        const FOREARM_LEN = 0.28;
+
+        const _upY = new THREE.Vector3(0, 1, 0);
+        const _tmpA = new THREE.Vector3();
+        const _tmpB = new THREE.Vector3();
+        const _tmpC = new THREE.Vector3();
+        const _tmpD = new THREE.Vector3();
+        const _tmpMat = new THREE.Matrix4();
+        const _tmpQuat = new THREE.Quaternion();
+
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        const lerp = (a, b, t) => a + (b - a) * t;
+        const smoothstep01 = (t) => {
+          const x = clamp(t, 0, 1);
+          return x * x * (3 - 2 * x);
+        };
+        const wrapAngle = (a) => {
+          while (a > Math.PI) a -= Math.PI * 2;
+          while (a < -Math.PI) a += Math.PI * 2;
+          return a;
+        };
+
+        const isMobileDevice = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+          (navigator.maxTouchPoints && navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
+
+        const state = {
+          phase: 'menu',            // 'menu' | 'countdown' | 'racing' | 'finished'
+          mode: 'play',             // 'play' | 'spectate'
+          totalLaps: 9,             // Default 1000m (9 laps)
+          raceTime: 0,
+          countdownTimer: 3.0,
+          camView: 'chase',         // 'chase' | 'broadcast' | 'overview'
+          spectateFocus: 'leader',  // 'leader' | '0' | '1' | '2' | '3'
+          assistEnabled: true,      // Elastic track guide ON by default
+          blockDqEnabled: false,    // Corner block DQ OFF by default (continue race)
+          audioEnabled: true,
+          showFps: false,           // Toggleable real-time FPS HUD display
+          settingsOpen: false,
+          orbitYawOffset: 0,
+          orbitPitchOffset: 0,
+          noticeTimer: 0
+        };
+
+        // ============================================================
+        // 2. DOM REFERENCES & HYBRID MOBILE AUDIO / FULLSCREEN ENGINE
+        // ============================================================
+        const stageWrap = document.getElementById('stageWrap');
+        const glCanvas = document.getElementById('glCanvas');
+        const minimapCanvas = document.getElementById('minimapCanvas');
+        const minimapCtx = minimapCanvas.getContext('2d');
+
+        const elHud = document.getElementById('hud');
+        const elHudRank = document.getElementById('hudRank');
+        const elHudLap = document.getElementById('hudLap');
+        const elHudTime = document.getElementById('hudTime');
+        const elHudTimeMobile = document.getElementById('hudTimeMobile');
+        const elHudFpsBadge = document.getElementById('hudFpsBadge');
+        const elHudSpeed = document.getElementById('hudSpeed');
+        const elHudStateTag = document.getElementById('hudStateTag');
+        const elHudStaminaVal = document.getElementById('hudStaminaVal');
+        const elHudStaminaBar = document.getElementById('hudStaminaBar');
+        const elHudPushBar = document.getElementById('hudPushBar');
+        const elNotice = document.getElementById('noticeToast');
+
+        const elStartOverlay = document.getElementById('startOverlay');
+        const elFinishOverlay = document.getElementById('finishOverlay');
+        const elFinishBadge = document.getElementById('finishBadge');
+        const elFinishTitle = document.getElementById('finishTitle');
+        const elFinishSub = document.getElementById('finishSub');
+        const elFinishStandings = document.getElementById('finishStandings');
+        const elCountdownBanner = document.getElementById('countdownBanner');
+        const elCountdownText = document.getElementById('countdownText');
+        const elTouchControls = document.getElementById('touchControls');
+        const elSpectateBar = document.getElementById('spectateBar');
+
+        const btnCamHud = document.getElementById('btnCamHud');
+        const camLabelText = document.getElementById('camLabelText');
+        const btnSettingsToggle = document.getElementById('btnSettingsToggle');
+        const hudSettingsPanel = document.getElementById('hudSettingsPanel');
+        const btnAssistHud = document.getElementById('btnAssistHud');
+        const btnBlockDqHud = document.getElementById('btnBlockDqHud');
+        const btnAudioHud = document.getElementById('btnAudioHud');
+        const btnFpsHud = document.getElementById('btnFpsHud');
+        const btnFullscreenHud = document.getElementById('btnFullscreenHud');
+        const btnResetHud = document.getElementById('btnResetHud');
+        const btnMenuHud = document.getElementById('btnMenuHud');
+
+        const btnCrossEl = document.getElementById('btnCrossHold');
+        const dragPad = document.getElementById('dragPad');
+        const dragThumb = document.getElementById('dragThumb');
+        const dragFill = document.getElementById('dragFill');
+        const dragLeftLabel = document.getElementById('dragLeftLabel');
+        const dragRightLabel = document.getElementById('dragRightLabel');
+
+        const optAssistOn = document.getElementById('optAssistOn');
+        const optAssistOff = document.getElementById('optAssistOff');
+        const optBlockDqOff = document.getElementById('optBlockDqOff');
+        const optBlockDqOn = document.getElementById('optBlockDqOn');
+        const optFpsOff = document.getElementById('optFpsOff');
+        const optFpsOn = document.getElementById('optFpsOn');
+
+        function setSettingsOpen(open) {
+          state.settingsOpen = Boolean(open);
+          if (hudSettingsPanel) {
+            hudSettingsPanel.classList.toggle('hidden', !state.settingsOpen);
+            hudSettingsPanel.classList.toggle('flex', state.settingsOpen);
+          }
+        }
+
+        function showNotice(msg, duration = 1.4) {
+          if (!elNotice) return;
+          elNotice.textContent = msg;
+          elNotice.classList.remove('opacity-0');
+          elNotice.classList.add('opacity-100');
+          state.noticeTimer = duration;
+        }
+
+        // --- Hybrid HTML5 <audio> WAV + Web Audio Engine ---
+        // Native <audio> uses the Media Playback channel, bypassing iOS hardware Silent Mode
+        // and surviving WKWebView / fullscreen AudioContext interruptions.
+        function createWavDataUri(durationSec, sampleRate, sampleFn) {
+          const numSamples = Math.max(1, Math.floor(durationSec * sampleRate));
+          const dataSize = numSamples * 2;
+          const buf = new ArrayBuffer(44 + dataSize);
+          const view = new DataView(buf);
+          const writeStr = (off, str) => {
+            for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+          };
+          writeStr(0, 'RIFF');
+          view.setUint32(4, 36 + dataSize, true);
+          writeStr(8, 'WAVE');
+          writeStr(12, 'fmt ');
+          view.setUint32(16, 16, true);
+          view.setUint16(20, 1, true);
+          view.setUint16(22, 1, true);
+          view.setUint32(24, sampleRate, true);
+          view.setUint32(28, sampleRate * 2, true);
+          view.setUint16(32, 2, true);
+          view.setUint16(34, 16, true);
+          writeStr(36, 'data');
+          view.setUint32(40, dataSize, true);
+
+          let offset = 44;
+          for (let i = 0; i < numSamples; i++) {
+            const t = i / sampleRate;
+            const s = clamp(sampleFn(t, i, numSamples), -1, 1);
+            view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+            offset += 2;
+          }
+
+          const bytes = new Uint8Array(buf);
+          let bin = '';
+          const chunk = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunk) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+          }
+          return 'data:audio/wav;base64,' + btoa(bin);
+        }
+
+        function buildToneWav(freq, dur, waveType = 'sine', amp = 0.55) {
+          return createWavDataUri(dur, 22050, (t) => {
+            const phase = (t * freq) % 1;
+            let val = 0;
+            if (waveType === 'triangle') {
+              val = 4 * Math.abs(phase - 0.5) - 1;
+            } else if (waveType === 'sawtooth') {
+              val = 2 * phase - 1;
+            } else {
+              val = Math.sin(2 * Math.PI * freq * t);
+            }
+            const attack = Math.min(1, t / 0.01);
+            const decay = Math.exp(-t * (4.8 / Math.max(0.08, dur)));
+            return val * attack * decay * amp;
+          });
+        }
+
+        function buildScrapeWav(intensity) {
+          let lp = 0;
+          let hpPrevIn = 0;
+          let hpPrevOut = 0;
+          return createWavDataUri(0.17, 22050, (t) => {
+            const raw = Math.random() * 2 - 1;
+            const hp = 0.72 * (hpPrevOut + raw - hpPrevIn);
+            hpPrevIn = raw;
+            hpPrevOut = hp;
+            lp = lp + 0.42 * (hp - lp);
+            const attack = Math.min(1, t / 0.014);
+            const decay = Math.exp(-t * 16.5);
+            return lp * attack * decay * (1.05 + intensity * 0.65);
+          });
+        }
+
+        const wavClips = {
+          silent: createWavDataUri(0.05, 8000, () => 0),
+          count: buildToneWav(520, 0.14, 'sine', 0.62),
+          go: buildToneWav(980, 0.24, 'triangle', 0.68),
+          bonus: buildToneWav(740, 0.12, 'triangle', 0.58),
+          final: buildToneWav(1040, 0.28, 'sine', 0.68),
+          warn: buildToneWav(210, 0.16, 'sawtooth', 0.52),
+          scrapeSoft: buildScrapeWav(0.35),
+          scrapeMid: buildScrapeWav(0.65),
+          scrapeHard: buildScrapeWav(0.95)
+        };
+
+        const AUDIO_POOL_SIZE = 6;
+        const audioPool = [];
+        let audioPoolCursor = 0;
+        let htmlAudioUnlocked = false;
+        for (let i = 0; i < AUDIO_POOL_SIZE; i++) {
+          const a = new Audio();
+          a.preload = 'auto';
+          a.playsInline = true;
+          a.setAttribute('playsinline', '');
+          a.setAttribute('webkit-playsinline', '');
+          a._priming = false;
+          audioPool.push(a);
+        }
+
+        let audioCtx = null;
+        let masterGain = null;
+        let webAudioUnlocked = false;
+        let noiseBuffer = null;
+
+        try {
+          if (navigator.audioSession && 'type' in navigator.audioSession) {
+            navigator.audioSession.type = 'playback';
+          }
+        } catch (_) {}
+
+        function unlockHtmlAudioPool() {
+          if (!state.audioEnabled || htmlAudioUnlocked) return;
+          for (let i = 0; i < audioPool.length; i++) {
+            const a = audioPool[i];
+            try {
+              a._priming = true;
+              a.src = wavClips.silent;
+              a.volume = 1.0;
+              a.muted = false;
+              const p = a.play();
+              if (p && typeof p.then === 'function') {
+                p.then(() => {
+                  htmlAudioUnlocked = true;
+                  if (a._priming) {
+                    a._priming = false;
+                    try { a.pause(); a.currentTime = 0; } catch (_) {}
+                  }
+                }).catch(() => {
+                  a._priming = false;
+                });
+              } else {
+                htmlAudioUnlocked = true;
+                a._priming = false;
+              }
+            } catch (_) {
+              a._priming = false;
+            }
+          }
+        }
+
+        function playHtmlClip(dataUri, volume = 0.85) {
+          if (!state.audioEnabled || !dataUri) return false;
+          try {
+            const a = audioPool[audioPoolCursor % audioPool.length];
+            audioPoolCursor++;
+            a._priming = false;
+            a.pause();
+            a.src = dataUri;
+            a.currentTime = 0;
+            a.muted = false;
+            a.volume = clamp(volume, 0.05, 1.0);
+            const p = a.play();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+            return true;
+          } catch (_) {
+            return false;
+          }
+        }
+
+        function ensureAudio() {
+          if (!state.audioEnabled) return;
+          try {
+            if (navigator.audioSession && navigator.audioSession.type !== 'playback') {
+              navigator.audioSession.type = 'playback';
+            }
+          } catch (_) {}
+
+          // Prime HTML5 <audio> pool first so iOS switches to Media Playback channel
+          unlockHtmlAudioPool();
+
+          try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            if (!audioCtx) {
+              audioCtx = new Ctx();
+            }
+            if (!masterGain && audioCtx) {
+              masterGain = audioCtx.createGain();
+              masterGain.gain.setValueAtTime(isMobileDevice ? 1.85 : 1.35, audioCtx.currentTime);
+              try {
+                const compressor = audioCtx.createDynamicsCompressor();
+                masterGain.connect(compressor);
+                compressor.connect(audioCtx.destination);
+              } catch (_) {
+                masterGain.connect(audioCtx.destination);
+              }
+            }
+            if (!noiseBuffer && audioCtx) {
+              const len = Math.floor(audioCtx.sampleRate * 0.35);
+              noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+              const data = noiseBuffer.getChannelData(0);
+              for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * 0.85;
+            }
+
+            if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+              const p = audioCtx.resume();
+              if (p && typeof p.then === 'function') {
+                p.then(() => {
+                  if (audioCtx && audioCtx.state === 'running') webAudioUnlocked = true;
+                }).catch(() => {});
+              }
+            }
+
+            if (!webAudioUnlocked && audioCtx) {
+              const silent = audioCtx.createBuffer(1, 1, audioCtx.sampleRate || 22050);
+              const src = audioCtx.createBufferSource();
+              src.buffer = silent;
+              src.connect(audioCtx.destination);
+              src.start(0);
+              if (audioCtx.state === 'running') webAudioUnlocked = true;
+            }
+          } catch (_) {}
+        }
+
+        function playTone(freq, duration = 0.12, type = 'sine', volume = 0.11) {
+          if (!state.audioEnabled) return;
+          const clip = freq >= 1000
+            ? wavClips.final
+            : freq >= 860
+              ? wavClips.go
+              : freq >= 600
+                ? wavClips.bonus
+                : freq <= 330
+                  ? wavClips.warn
+                  : wavClips.count;
+
+          if (isMobileDevice) {
+            if (playHtmlClip(clip, clamp(volume * 6.5, 0.48, 1.0))) return;
+          }
+
+          ensureAudio();
+          if (audioCtx && masterGain && audioCtx.state === 'running') {
+            try {
+              const now = audioCtx.currentTime;
+              const osc = audioCtx.createOscillator();
+              const gain = audioCtx.createGain();
+              const peak = clamp(volume * 1.4, 0.02, 0.42);
+              osc.type = type;
+              osc.frequency.setValueAtTime(freq, now);
+              gain.gain.setValueAtTime(0.0001, now);
+              gain.gain.linearRampToValueAtTime(peak, now + 0.01);
+              gain.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.035, duration));
+              osc.connect(gain);
+              gain.connect(masterGain);
+              osc.start(now);
+              osc.stop(now + duration + 0.025);
+              return;
+            } catch (_) {}
+          }
+          playHtmlClip(clip, clamp(volume * 6.0, 0.45, 1.0));
+        }
+
+        function playIceScrape(intensity = 0.5) {
+          if (!state.audioEnabled) return;
+          const clip = intensity >= 0.7
+            ? wavClips.scrapeHard
+            : intensity >= 0.45
+              ? wavClips.scrapeMid
+              : wavClips.scrapeSoft;
+
+          if (isMobileDevice) {
+            if (playHtmlClip(clip, clamp(0.45 + intensity * 0.52, 0.4, 1.0))) return;
+          }
+
+          ensureAudio();
+          if (audioCtx && masterGain && noiseBuffer && audioCtx.state === 'running') {
+            try {
+              const now = audioCtx.currentTime;
+              const src = audioCtx.createBufferSource();
+              src.buffer = noiseBuffer;
+              const filter = audioCtx.createBiquadFilter();
+              filter.type = 'bandpass';
+              filter.frequency.setValueAtTime(1900 + intensity * 1300, now);
+              filter.Q.setValueAtTime(1.5, now);
+              const gain = audioCtx.createGain();
+              const vol = clamp(0.075 + intensity * 0.12, 0.04, 0.24);
+              gain.gain.setValueAtTime(0.0001, now);
+              gain.gain.linearRampToValueAtTime(vol, now + 0.014);
+              gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+              src.connect(filter);
+              filter.connect(gain);
+              gain.connect(masterGain);
+              src.start(now);
+              src.stop(now + 0.20);
+              return;
+            } catch (_) {}
+          }
+          playHtmlClip(clip, clamp(0.42 + intensity * 0.5, 0.38, 1.0));
+        }
+
+        ['touchend', 'pointerup', 'click', 'keydown'].forEach((evt) => {
+          window.addEventListener(evt, ensureAudio, { passive: true, capture: true });
+        });
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && state.audioEnabled) ensureAudio();
+        });
+
+        // --- Fullscreen Management ---
+        function isFullscreen() {
+          return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        }
+
+        function requestAppFullscreen() {
+          const el = document.documentElement;
+          const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+          if (fn) {
+            try {
+              const p = fn.call(el);
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch (_) {}
+          }
+        }
+
+        function toggleFullscreen() {
+          if (isFullscreen()) {
+            const fn = document.exitFullscreen || document.webkitExitFullscreen;
+            if (fn) {
+              try {
+                const p = fn.call(document);
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+              } catch (_) {}
+            }
+          } else {
+            requestAppFullscreen();
+          }
+        }
+
+        function syncFullscreenButton() {
+          if (!btnFullscreenHud) return;
+          btnFullscreenHud.textContent = isFullscreen() ? '✕ 창모드' : '⛶ 전체화면';
+        }
+
+        document.addEventListener('fullscreenchange', () => {
+          syncFullscreenButton();
+          handleResize();
+          if (state.audioEnabled) ensureAudio();
+        });
+        document.addEventListener('webkitfullscreenchange', () => {
+          syncFullscreenButton();
+          handleResize();
+          if (state.audioEnabled) ensureAudio();
+        });
+
+        // ============================================================
+        // 3. THREE.JS SCENE, RENDERER & MOBILE-OPTIMIZED RESIZE PIPELINE
+        // ============================================================
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x091526);
+        scene.fog = new THREE.Fog(0x091526, 48, 130);
+
+        const camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.1, 220);
+        camera.position.set(0, 28, 32);
+
+        let renderer;
+        try {
+          renderer = new THREE.WebGLRenderer({
+            canvas: glCanvas,
+            antialias: !isMobileDevice,
+            powerPreference: 'high-performance'
+          });
+        } catch (_) {
+          renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: false });
+        }
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = isMobileDevice ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+
+        let mobileQualityScale = 1.0;
+        let minimapSize = { w: 112, h: 60 };
+
+        function computeTargetDpr(w, h) {
+          const raw = window.devicePixelRatio || 1;
+          if (!isMobileDevice) return Math.min(raw, 2);
+          const isLandscape = w > h;
+          const cap = isLandscape ? 1.15 : 1.35;
+          return clamp(Math.min(raw, cap) * mobileQualityScale, 0.78, cap);
+        }
+
+        function handleResize() {
+          const w = Math.max(300, stageWrap.clientWidth || window.innerWidth || 1280);
+          const h = Math.max(200, stageWrap.clientHeight || window.innerHeight || 720);
+          const glDpr = computeTargetDpr(w, h);
+
+          renderer.setPixelRatio(glDpr);
+          renderer.setSize(w, h, false);
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+
+          const compact = w < 640 || h < 500;
+          const mw = compact ? 86 : 114;
+          const mh = compact ? 46 : 62;
+          minimapSize.w = mw;
+          minimapSize.h = mh;
+          minimapCanvas.style.width = `${mw}px`;
+          minimapCanvas.style.height = `${mh}px`;
+          minimapCanvas.style.right = compact ? '10px' : '16px';
+          minimapCanvas.style.top = compact ? '56px' : '72px';
+
+          const uiDpr = Math.min(window.devicePixelRatio || 1, 2);
+          minimapCanvas.width = Math.floor(mw * uiDpr);
+          minimapCanvas.height = Math.floor(mh * uiDpr);
+          minimapCtx.setTransform(uiDpr, 0, 0, uiDpr, 0, 0);
+        }
+
+        window.addEventListener('resize', handleResize);
+        window.addEventListener('orientationchange', () => setTimeout(handleResize, 120));
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', handleResize);
+        }
+        handleResize();
+
+        // ============================================================
+        // 4. STADIUM LIGHTING & 60m x 30m ICE ARENA
+        // ============================================================
+        const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.85);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.05);
+        dirLight.position.set(16, 34, 18);
+        dirLight.castShadow = true;
+        const shadowRes = isMobileDevice ? 512 : 1024;
+        dirLight.shadow.mapSize.set(shadowRes, shadowRes);
+        dirLight.shadow.camera.left = -36;
+        dirLight.shadow.camera.right = 36;
+        dirLight.shadow.camera.top = 24;
+        dirLight.shadow.camera.bottom = -24;
+        dirLight.shadow.camera.near = 5;
+        dirLight.shadow.camera.far = 85;
+        scene.add(dirLight);
+
+        const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.42);
+        rimLight.position.set(-22, 18, -20);
+        scene.add(rimLight);
+
+        function createIceTexture() {
+          const c = document.createElement('canvas');
+          c.width = 1024;
+          c.height = 512;
+          const ctx = c.getContext('2d');
+
+          const grad = ctx.createRadialGradient(512, 256, 40, 512, 256, 560);
+          grad.addColorStop(0, '#eef8ff');
+          grad.addColorStop(0.65, '#dceeff');
+          grad.addColorStop(1, '#c5e0f8');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, 1024, 512);
+
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+          ctx.lineWidth = 1;
+          for (let i = 0; i < 160; i++) {
+            const x = Math.random() * 1024;
+            const y = Math.random() * 512;
+            const len = 18 + Math.random() * 65;
+            const ang = (Math.random() - 0.5) * 0.4;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+            ctx.stroke();
+          }
+
+          const toPxX = (wx) => ((wx + 30) / 60) * 1024;
+          const toPxZ = (wz) => ((wz + 15) / 30) * 512;
+
+          ctx.strokeStyle = 'rgba(14, 165, 233, 0.25)';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(512, 256, 54, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(14, 116, 144, 0.22)';
+          ctx.font = '900 28px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('APEX', 512, 256);
+
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+          ctx.lineWidth = 3;
+          ctx.setLineDash([12, 10]);
+          ctx.beginPath();
+          const sx1 = toPxX(-TRACK.straightHalf);
+          const sx2 = toPxX(TRACK.straightHalf);
+          const rPx = (TRACK.cornerR / 30) * 512;
+          ctx.moveTo(sx1, 256 + rPx);
+          ctx.lineTo(sx2, 256 + rPx);
+          ctx.arc(sx2, 256, rPx, Math.PI / 2, -Math.PI / 2, true);
+          ctx.lineTo(sx1, 256 - rPx);
+          ctx.arc(sx1, 256, rPx, -Math.PI / 2, Math.PI / 2, true);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+          ctx.fillRect(toPxX(0) - 3, toPxZ(7.8), 6, toPxZ(14.6) - toPxZ(7.8));
+
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+          for (let lane = 0; lane < 4; lane++) {
+            const lz = 8.95 + lane * 0.95;
+            ctx.fillRect(toPxX(-0.7) - 6, toPxZ(lz) - 2, 12, 4);
+          }
+
+          const tex = new THREE.CanvasTexture(c);
+          tex.anisotropy = 8;
+          return tex;
+        }
+
+        function createRoundedRectShape(halfW, halfH, r) {
+          const s = new THREE.Shape();
+          s.moveTo(-halfW + r, -halfH);
+          s.lineTo(halfW - r, -halfH);
+          s.absarc(halfW - r, -halfH + r, r, -Math.PI / 2, 0, false);
+          s.lineTo(halfW, halfH - r);
+          s.absarc(halfW - r, halfH - r, r, 0, Math.PI / 2, false);
+          s.lineTo(-halfW + r, halfH);
+          s.absarc(-halfW + r, halfH - r, r, Math.PI / 2, Math.PI, false);
+          s.lineTo(-halfW, -halfH + r);
+          s.absarc(-halfW + r, -halfH + r, r, Math.PI, Math.PI * 1.5, false);
+          return s;
+        }
+
+        const iceGeo = new THREE.PlaneGeometry(60, 30);
+        const iceMat = new THREE.MeshStandardMaterial({
+          map: createIceTexture(),
+          roughness: 0.16,
+          metalness: 0.08
+        });
+        const iceMesh = new THREE.Mesh(iceGeo, iceMat);
+        iceMesh.rotation.x = -Math.PI / 2;
+        iceMesh.receiveShadow = true;
+        scene.add(iceMesh);
+
+        const arenaFloor = new THREE.Mesh(
+          new THREE.PlaneGeometry(160, 120),
+          new THREE.MeshStandardMaterial({ color: 0x0b1628, roughness: 0.92 })
+        );
+        arenaFloor.rotation.x = -Math.PI / 2;
+        arenaFloor.position.y = -0.04;
+        scene.add(arenaFloor);
+
+        function buildArenaBoards() {
+          const outer = createRoundedRectShape(30.8, 15.8, 9.2);
+          const inner = createRoundedRectShape(30.0, 15.0, 8.5);
+          outer.holes.push(inner);
+
+          const wallGeo = new THREE.ExtrudeGeometry(outer, {
+            depth: 1.15,
+            bevelEnabled: true,
+            bevelThickness: 0.08,
+            bevelSize: 0.08,
+            bevelSegments: 2,
+            curveSegments: 28
+          });
+          wallGeo.rotateX(Math.PI / 2);
+          wallGeo.translate(0, 1.15, 0);
+
+          const wallMat = new THREE.MeshStandardMaterial({
+            color: 0x1d4ed8,
+            roughness: 0.55,
+            metalness: 0.05
+          });
+          const wall = new THREE.Mesh(wallGeo, wallMat);
+          wall.receiveShadow = true;
+          wall.castShadow = true;
+          scene.add(wall);
+
+          const railGeo = new THREE.ExtrudeGeometry(outer, {
+            depth: 0.10,
+            bevelEnabled: false,
+            curveSegments: 28
+          });
+          railGeo.rotateX(Math.PI / 2);
+          railGeo.translate(0, 1.24, 0);
+          const rail = new THREE.Mesh(railGeo, new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 }));
+          scene.add(rail);
+
+          const standMat = new THREE.MeshStandardMaterial({ color: 0x111f36, roughness: 0.88 });
+          for (let tier = 0; tier < 3; tier++) {
+            const d = tier * 3.8;
+            const h = 1.6 + tier * 2.2;
+            const northStand = new THREE.Mesh(new THREE.BoxGeometry(66 + d, 1.6, 3.2), standMat);
+            northStand.position.set(0, h, -19.2 - d);
+            scene.add(northStand);
+
+            const southStand = new THREE.Mesh(new THREE.BoxGeometry(66 + d, 1.6, 3.2), standMat);
+            southStand.position.set(0, h, 19.2 + d);
+            scene.add(southStand);
+          }
+
+          const lampMat = new THREE.MeshBasicMaterial({ color: 0xf0f9ff });
+          for (let lx = -22; lx <= 22; lx += 11) {
+            for (const lz of [-9, 9]) {
+              const lamp = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.25, 0.7), lampMat);
+              lamp.position.set(lx, 15.5, lz);
+              scene.add(lamp);
+            }
+          }
+        }
+        buildArenaBoards();
+
+        const trackBlocks = [];
+        function buildCornerBlocks() {
+          const blockGeo = new THREE.CylinderGeometry(0.16, 0.20, 0.14, 12);
+          const blockMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 });
+          const ringMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+          for (const side of [1, -1]) {
+            const cx = side * TRACK.straightHalf;
+            for (let i = 0; i < 7; i++) {
+              const frac = i / 6;
+              const theta = side === 1
+                ? lerp(Math.PI / 2, -Math.PI / 2, frac)
+                : lerp(-Math.PI / 2, -Math.PI * 1.5, frac);
+              const bx = cx + Math.cos(theta) * TRACK.blockR;
+              const bz = Math.sin(theta) * TRACK.blockR;
+
+              const g = new THREE.Group();
+              g.position.set(bx, 0.07, bz);
+              const body = new THREE.Mesh(blockGeo, blockMat);
+              body.castShadow = true;
+              const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.03, 12), ringMat);
+              stripe.position.y = 0.02;
+              g.add(body, stripe);
+              scene.add(g);
+              trackBlocks.push({ x: bx, z: bz });
+            }
+          }
+        }
+        buildCornerBlocks();
+
+        // ============================================================
+        // 5. DUAL-BLADE ICE CARVE MARKS & ICE SPRAY PARTICLES
+        // ============================================================
+        const MAX_CARVE_SEGMENTS = 1400;
+        const carvePositions = new Float32Array(MAX_CARVE_SEGMENTS * 6);
+        let carveCursor = 0;
+        const carveGeo = new THREE.BufferGeometry();
+        carveGeo.setAttribute('position', new THREE.BufferAttribute(carvePositions, 3));
+        const carveMat = new THREE.LineBasicMaterial({
+          color: 0x93c5fd,
+          transparent: true,
+          opacity: 0.45
+        });
+        const carveLines = new THREE.LineSegments(carveGeo, carveMat);
+        carveLines.frustumCulled = false;
+        scene.add(carveLines);
+
+        function clearCarveMarks() {
+          carvePositions.fill(0);
+          carveCursor = 0;
+          carveGeo.attributes.position.needsUpdate = true;
+        }
+
+        function addCarveSegment(x1, z1, x2, z2) {
+          const idx = (carveCursor % MAX_CARVE_SEGMENTS) * 6;
+          carvePositions[idx] = x1;
+          carvePositions[idx + 1] = 0.008;
+          carvePositions[idx + 2] = z1;
+          carvePositions[idx + 3] = x2;
+          carvePositions[idx + 4] = 0.008;
+          carvePositions[idx + 5] = z2;
+          carveCursor++;
+          carveGeo.attributes.position.needsUpdate = true;
+        }
+
+        const MAX_SPRAY = 320;
+        const sprayPos = new Float32Array(MAX_SPRAY * 3);
+        const sprayVel = new Float32Array(MAX_SPRAY * 3);
+        const sprayLife = new Float32Array(MAX_SPRAY);
+        let sprayCursor = 0;
+        const sprayGeo = new THREE.BufferGeometry();
+        sprayGeo.setAttribute('position', new THREE.BufferAttribute(sprayPos, 3));
+        const sprayMat = new THREE.PointsMaterial({
+          color: 0xe0f2fe,
+          size: 0.14,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false
+        });
+        const sprayPoints = new THREE.Points(sprayGeo, sprayMat);
+        sprayPoints.frustumCulled = false;
+        scene.add(sprayPoints);
+
+        function emitIceSpray(x, y, z, vx, vz, count = 4) {
+          for (let i = 0; i < count; i++) {
+            const idx = sprayCursor % MAX_SPRAY;
+            sprayCursor++;
+            const i3 = idx * 3;
+            sprayPos[i3] = x + (Math.random() - 0.5) * 0.12;
+            sprayPos[i3 + 1] = y + Math.random() * 0.05;
+            sprayPos[i3 + 2] = z + (Math.random() - 0.5) * 0.12;
+            sprayVel[i3] = vx + (Math.random() - 0.5) * 1.6;
+            sprayVel[i3 + 1] = 0.8 + Math.random() * 1.4;
+            sprayVel[i3 + 2] = vz + (Math.random() - 0.5) * 1.6;
+            sprayLife[idx] = 0.32 + Math.random() * 0.25;
+          }
+          sprayGeo.attributes.position.needsUpdate = true;
+        }
+
+        function updateSpray(dt) {
+          let dirty = false;
+          for (let i = 0; i < MAX_SPRAY; i++) {
+            if (sprayLife[i] > 0) {
+              sprayLife[i] -= dt;
+              const i3 = i * 3;
+              if (sprayLife[i] <= 0) {
+                sprayPos[i3 + 1] = -10;
+              } else {
+                sprayPos[i3] += sprayVel[i3] * dt;
+                sprayPos[i3 + 1] = Math.max(0.01, sprayPos[i3 + 1] + sprayVel[i3 + 1] * dt);
+                sprayPos[i3 + 2] += sprayVel[i3 + 2] * dt;
+                sprayVel[i3 + 1] -= 5.2 * dt;
+              }
+              dirty = true;
+            }
+          }
+          if (dirty) sprayGeo.attributes.position.needsUpdate = true;
+        }
+
+        // ============================================================
+        // 6. 3D ARTICULATED SKATER RIG & BIOMECHANICAL IK SOLVER
+        // ============================================================
+        function createLimbSegment(rTop, rBot, len, mat) {
+          const geo = new THREE.CylinderGeometry(rTop, rBot, len, 10);
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.castShadow = true;
+          return mesh;
+        }
+
+        function createSkateAssembly(accentColor) {
+          const g = new THREE.Group();
+          const boot = new THREE.Mesh(
+            new THREE.BoxGeometry(0.10, 0.11, 0.28),
+            new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 })
+          );
+          boot.position.set(0, -0.01, 0.03);
+          boot.castShadow = true;
+
+          const cuff = new THREE.Mesh(
+            new THREE.BoxGeometry(0.105, 0.045, 0.15),
+            new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.35 })
+          );
+          cuff.position.set(0, 0.04, -0.02);
+
+          const tube = new THREE.Mesh(
+            new THREE.BoxGeometry(0.022, 0.028, 0.40),
+            new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.25 })
+          );
+          tube.position.set(0, -0.068, 0.04);
+
+          const blade = new THREE.Mesh(
+            new THREE.BoxGeometry(0.008, 0.022, 0.44),
+            new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.9, roughness: 0.1 })
+          );
+          blade.position.set(0, -0.084, 0.04);
+
+          g.add(boot, cuff, tube, blade);
+          return g;
+        }
+
+        function createGloveHand(colorHex) {
+          const g = new THREE.Group();
+          const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.55 });
+          const palm = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.04, 0.095), mat);
+          palm.position.set(0, 0, 0.035);
+          const tips = new THREE.Mesh(
+            new THREE.BoxGeometry(0.07, 0.032, 0.045),
+            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35 })
+          );
+          tips.position.set(0, -0.005, 0.09);
+          g.add(palm, tips);
+          return g;
+        }
+
+        function createSkaterRig(cfg) {
+          const root = new THREE.Group();
+          const suitMat = new THREE.MeshStandardMaterial({ color: cfg.suitColor, roughness: 0.48, metalness: 0.08 });
+          const accentMat = new THREE.MeshStandardMaterial({ color: cfg.accentColor, roughness: 0.38, metalness: 0.12 });
+          const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6 });
+
+          const pelvis = new THREE.Group();
+          const pelvisMesh = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.16, 0.21), suitMat);
+          pelvisMesh.castShadow = true;
+          pelvis.add(pelvisMesh);
+          root.add(pelvis);
+
+          const torso = new THREE.Group();
+          const chest = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.46, 0.22), suitMat);
+          chest.position.set(0, 0.23, 0);
+          chest.castShadow = true;
+          const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.10, 0.23), accentMat);
+          stripe.position.set(0, 0.31, 0);
+          const shoulderCapL = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), accentMat);
+          shoulderCapL.position.set(0.19, 0.41, 0);
+          const shoulderCapR = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), accentMat);
+          shoulderCapR.position.set(-0.19, 0.41, 0);
+          torso.add(chest, stripe, shoulderCapL, shoulderCapR);
+          root.add(torso);
+
+          const headGroup = new THREE.Group();
+          const helmet = new THREE.Mesh(
+            new THREE.SphereGeometry(0.14, 16, 14),
+            new THREE.MeshStandardMaterial({ color: cfg.helmetColor, roughness: 0.22, metalness: 0.18 })
+          );
+          helmet.scale.set(0.95, 0.96, 1.18);
+          helmet.castShadow = true;
+          const visor = new THREE.Mesh(
+            new THREE.SphereGeometry(0.132, 14, 10, -Math.PI * 0.38, Math.PI * 0.76, Math.PI * 0.26, Math.PI * 0.34),
+            new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.85, roughness: 0.12 })
+          );
+          visor.rotation.y = Math.PI / 2;
+          visor.position.set(0, 0.01, 0.045);
+          headGroup.add(helmet, visor);
+          root.add(headGroup);
+
+          const thighL = createLimbSegment(0.078, 0.062, THIGH_LEN, suitMat);
+          const thighR = createLimbSegment(0.078, 0.062, THIGH_LEN, suitMat);
+          const shinL = createLimbSegment(0.058, 0.046, SHIN_LEN, darkMat);
+          const shinR = createLimbSegment(0.058, 0.046, SHIN_LEN, darkMat);
+          const kneeL = new THREE.Mesh(new THREE.SphereGeometry(0.064, 10, 10), accentMat);
+          const kneeR = new THREE.Mesh(new THREE.SphereGeometry(0.064, 10, 10), accentMat);
+          const skateL = createSkateAssembly(cfg.accentColor);
+          const skateR = createSkateAssembly(cfg.accentColor);
+
+          const upperArmL = createLimbSegment(0.052, 0.044, UPPER_ARM_LEN, suitMat);
+          const upperArmR = createLimbSegment(0.052, 0.044, UPPER_ARM_LEN, suitMat);
+          const forearmL = createLimbSegment(0.042, 0.034, FOREARM_LEN, accentMat);
+          const forearmR = createLimbSegment(0.042, 0.034, FOREARM_LEN, accentMat);
+          const elbowL = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), darkMat);
+          const elbowR = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), darkMat);
+          const gloveL = createGloveHand(0x1e293b);
+          const gloveR = createGloveHand(0x1e293b);
+
+          let ring = null;
+          if (cfg.isPlayer) {
+            ring = new THREE.Mesh(
+              new THREE.RingGeometry(0.42, 0.54, 24),
+              new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+            );
+            ring.rotation.x = -Math.PI / 2;
+            ring.position.y = 0.015;
+            root.add(ring);
+          }
+
+          root.add(
+            thighL, thighR, shinL, shinR, kneeL, kneeR, skateL, skateR,
+            upperArmL, upperArmR, forearmL, forearmR, elbowL, elbowR, gloveL, gloveR
+          );
+          scene.add(root);
+
+          return {
+            root, pelvis, torso, headGroup,
+            thighL, thighR, shinL, shinR, kneeL, kneeR, skateL, skateR,
+            upperArmL, upperArmR, forearmL, forearmR, elbowL, elbowR, gloveL, gloveR,
+            ring
+          };
+        }
+
+        function placeLimb(mesh, pA, pB) {
+          _tmpA.subVectors(pB, pA);
+          const len = _tmpA.length();
+          if (len < 1e-5) return;
+          mesh.position.addVectors(pA, pB).multiplyScalar(0.5);
+          _tmpA.divideScalar(len);
+          _tmpQuat.setFromUnitVectors(_upY, _tmpA);
+          mesh.quaternion.copy(_tmpQuat);
+        }
+
+        function orientGloveHand(glove, elbowPos, handPos, upVec, pitchOffset = 0) {
+          glove.position.copy(handPos);
+          _tmpA.subVectors(handPos, elbowPos);
+          if (_tmpA.lengthSq() < 1e-6) return;
+          _tmpA.normalize();
+          _tmpB.crossVectors(upVec, _tmpA);
+          if (_tmpB.lengthSq() < 1e-6) _tmpB.set(1, 0, 0);
+          else _tmpB.normalize();
+          _tmpC.crossVectors(_tmpA, _tmpB).normalize();
+          _tmpMat.makeBasis(_tmpB, _tmpC, _tmpA);
+          glove.quaternion.setFromRotationMatrix(_tmpMat);
+          if (pitchOffset !== 0) glove.rotateX(pitchOffset);
+        }
+
+        function clampReach(origin, target, maxDist) {
+          _tmpA.subVectors(target, origin);
+          const d = _tmpA.length();
+          if (d > maxDist && d > 1e-5) {
+            target.copy(origin).addScaledVector(_tmpA, maxDist / d);
+          }
+        }
+
+        function clampLegReachPreserveY(hip, foot, maxDist) {
+          const dx = foot.x - hip.x;
+          const dy = foot.y - hip.y;
+          const dz = foot.z - hip.z;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq <= maxDist * maxDist) return;
+
+          const horizSq = dx * dx + dz * dz;
+          const maxHorizSq = maxDist * maxDist - dy * dy;
+          if (maxHorizSq > 0.002 && horizSq > 1e-6) {
+            const scale = Math.sqrt(maxHorizSq / horizSq);
+            foot.x = hip.x + dx * scale;
+            foot.z = hip.z + dz * scale;
+          } else {
+            clampReach(hip, foot, maxDist);
+          }
+        }
+
+        function solveTwoBoneIK(rootPos, targetPos, len1, len2, poleDir, outMid) {
+          _tmpA.subVectors(targetPos, rootPos);
+          let dist = _tmpA.length();
+          const minD = Math.abs(len1 - len2) + 0.02;
+          const maxD = len1 + len2 - 0.008;
+          dist = clamp(dist, minD, maxD);
+          _tmpA.normalize();
+
+          const cosAng = clamp((len1 * len1 + dist * dist - len2 * len2) / (2 * len1 * dist), -1, 1);
+          const along = len1 * cosAng;
+          const perp = Math.sqrt(Math.max(0, len1 * len1 - along * along));
+
+          _tmpB.copy(poleDir).addScaledVector(_tmpA, -poleDir.dot(_tmpA));
+          if (_tmpB.lengthSq() < 1e-6) {
+            _tmpB.set(0, 0, 1).addScaledVector(_tmpA, -_tmpA.z);
+          }
+          _tmpB.normalize();
+
+          outMid.copy(rootPos).addScaledVector(_tmpA, along).addScaledVector(_tmpB, perp);
+        }
+
+        function pushPointClearOfSegment(pt, segA, segB, minDist, fallbackDir) {
+          _tmpA.subVectors(segB, segA);
+          const lenSq = _tmpA.lengthSq();
+          if (lenSq < 1e-6) return;
+          const t = clamp(_tmpB.subVectors(pt, segA).dot(_tmpA) / lenSq, 0, 1);
+          _tmpC.copy(segA).addScaledVector(_tmpA, t);
+          _tmpD.subVectors(pt, _tmpC);
+          const d = _tmpD.length();
+          if (d < minDist) {
+            if (d > 1e-4) _tmpD.divideScalar(d);
+            else _tmpD.copy(fallbackDir).normalize();
+            pt.copy(_tmpC).addScaledVector(_tmpD, minDist);
+          }
+        }
+
+        // ============================================================
+        // 7. TRACK METRICS & SKATER ENTITIES
+        // ============================================================
+        function getTrackMetrics(x, z) {
+          const sh = TRACK.straightHalf;
+          const cr = TRACK.cornerR;
+          let inCorner = false;
+          let cornerSign = 0;
+          let radius = cr;
+          let tx = 1;
+          let tz = 0;
+          let nxOut = 0;
+          let nzOut = 1;
+          let distAlong = 0;
+
+          if (x > sh) {
+            inCorner = true;
+            cornerSign = 1;
+            const dx = x - sh;
+            const dz = z;
+            radius = Math.max(0.5, Math.hypot(dx, dz));
+            nxOut = dx / radius;
+            nzOut = dz / radius;
+            tx = dz / radius;
+            tz = -dx / radius;
+            const phi = Math.atan2(dx, dz);
+            distAlong = sh + clamp(phi, 0, Math.PI) * cr;
+          } else if (x < -sh) {
+            inCorner = true;
+            cornerSign = -1;
+            const dx = x + sh;
+            const dz = z;
+            radius = Math.max(0.5, Math.hypot(dx, dz));
+            nxOut = dx / radius;
+            nzOut = dz / radius;
+            tx = dz / radius;
+            tz = -dx / radius;
+            const phi = Math.atan2(-dx, -dz);
+            distAlong = 3 * sh + Math.PI * cr + clamp(phi, 0, Math.PI) * cr;
+          } else if (z >= 0) {
+            radius = z;
+            nxOut = 0;
+            nzOut = 1;
+            tx = 1;
+            tz = 0;
+            if (x >= 0) distAlong = x;
+            else distAlong = 3 * sh + 2 * Math.PI * cr + (x + sh);
+          } else {
+            radius = -z;
+            nxOut = 0;
+            nzOut = -1;
+            tx = -1;
+            tz = 0;
+            distAlong = sh + Math.PI * cr + (sh - x);
+          }
+
+          const nearCorner = inCorner || (x > sh - 2.0 && z > 0) || (x < -sh + 2.0 && z < 0);
+          return {
+            inCorner,
+            nearCorner,
+            cornerSign,
+            radius,
+            tangentAngle: Math.atan2(tz, tx),
+            tx,
+            tz,
+            nxOut,
+            nzOut,
+            progress: clamp(distAlong / TRACK.lapLength, 0, 0.9999)
+          };
+        }
+
+        const SKATER_CONFIGS = [
+          { name: 'YOU', isPlayer: true, suitColor: 0x0284c7, accentColor: 0x38bdf8, helmetColor: 0xf8fafc, aiSkill: 1.00, laneOffset: 0 },
+          { name: 'KOR', isPlayer: false, suitColor: 0x1e3a8a, accentColor: 0xef4444, helmetColor: 0xe2e8f0, aiSkill: 0.985, laneOffset: 1 },
+          { name: 'NED', isPlayer: false, suitColor: 0xea580c, accentColor: 0xfbbf24, helmetColor: 0xf97316, aiSkill: 0.965, laneOffset: 2 },
+          { name: 'CAN', isPlayer: false, suitColor: 0xb91c1c, accentColor: 0xf8fafc, helmetColor: 0xdc2626, aiSkill: 0.945, laneOffset: 3 }
+        ];
+
+        const skaters = SKATER_CONFIGS.map((cfg) => ({
+          cfg,
+          rig: createSkaterRig(cfg),
+          x: 0,
+          z: 9.0,
+          vx: 0,
+          vz: 0,
+          angle: 0,
+          speed: 0,
+          yawRate: 0,
+          centripetalG: 0,
+          bankRad: 0,
+          iceTouchFactor: 0,
+          iceTouchAudioCooldown: 0,
+          stamina: 100,
+          lap: 1,
+          prevProgress: 0.99,
+          progress: 0.99,
+          totalProgress: -0.01,
+          passedHalf: false,
+          finished: false,
+          finishTime: 0,
+          dq: false,
+          blockWarnCooldown: 0,
+          inCornerPosture: false,
+          pushFoot: null,
+          pushProgress: 0,
+          pushHeldLock: null,
+          fullPushAwarded: false,
+          lastPushFoot: 'L',
+          jjikgi: {
+            active: false,
+            foot: 'R',
+            t: 0,
+            holdTime: 0,
+            startPos: new THREE.Vector3(-0.78, ANKLE_ICE_Y, -0.14)
+          },
+          crossPhase: 'glide',
+          crossAnimT: 0,
+          underAnimT: 0,
+          crossCombo: 0,
+          crossStartL: new THREE.Vector3(0.15, ANKLE_ICE_Y, 0.07),
+          crossStartR: new THREE.Vector3(-0.14, ANKLE_ICE_Y, -0.02),
+          inputBuffer: { side: null, timer: 0 },
+          strideBlend: {
+            active: false,
+            t: 1,
+            rate: 12,
+            fromL: new THREE.Vector3(),
+            fromR: new THREE.Vector3()
+          },
+          smoothFootL: new THREE.Vector3(0.16, ANKLE_ICE_Y, 0.06),
+          smoothFootR: new THREE.Vector3(-0.16, ANKLE_ICE_Y, -0.02),
+          smoothFootYawL: 0,
+          smoothFootYawR: 0,
+          smoothFootPitchL: 0,
+          smoothFootPitchR: 0,
+          smoothHandL: new THREE.Vector3(0.06, 0.55, -0.16),
+          smoothHandR: new THREE.Vector3(-0.06, 0.55, -0.16),
+          prevWorldFootL: null,
+          prevWorldFootR: null,
+          aiTimer: 0.25,
+          aiSide: 'R',
+          aiTargetRadius: 8.95
+        }));
+
+        function beginStrideBlend(s, rate = 12.0) {
+          s.strideBlend.active = true;
+          s.strideBlend.t = 0;
+          s.strideBlend.rate = rate;
+          s.strideBlend.fromL.copy(s.smoothFootL);
+          s.strideBlend.fromR.copy(s.smoothFootR);
+        }
+
+        function resetSkaters() {
+          clearCarveMarks();
+          for (let i = 0; i < skaters.length; i++) {
+            const s = skaters[i];
+            s.x = -0.65 - i * 0.08;
+            s.z = 8.95 + i * 0.92;
+            s.vx = 0;
+            s.vz = 0;
+            s.angle = 0;
+            s.speed = 0;
+            s.yawRate = 0;
+            s.centripetalG = 0;
+            s.bankRad = 0;
+            s.iceTouchFactor = 0;
+            s.iceTouchAudioCooldown = 0;
+            s.stamina = 100;
+            s.lap = 1;
+            const m = getTrackMetrics(s.x, s.z);
+            s.progress = m.progress;
+            s.prevProgress = m.progress;
+            s.totalProgress = m.progress - 1;
+            s.passedHalf = false;
+            s.finished = false;
+            s.finishTime = 0;
+            s.dq = false;
+            s.blockWarnCooldown = 0;
+
+            s.inCornerPosture = false;
+            s.pushFoot = null;
+            s.pushProgress = 0;
+            s.pushHeldLock = null;
+            s.fullPushAwarded = false;
+            s.lastPushFoot = 'L';
+            s.jjikgi.active = false;
+            s.jjikgi.t = 0;
+            s.jjikgi.holdTime = 0;
+            s.jjikgi.startPos.set(-0.78, ANKLE_ICE_Y, -0.14);
+
+            s.crossPhase = 'glide';
+            s.crossAnimT = 0;
+            s.underAnimT = 0;
+            s.crossCombo = 0;
+            s.crossStartL.set(0.15, ANKLE_ICE_Y, 0.07);
+            s.crossStartR.set(-0.14, ANKLE_ICE_Y, -0.02);
+            s.inputBuffer.side = null;
+            s.inputBuffer.timer = 0;
+            s.strideBlend.active = false;
+
+            s.smoothFootL.set(0.16, ANKLE_ICE_Y, 0.06);
+            s.smoothFootR.set(-0.16, ANKLE_ICE_Y, -0.02);
+            s.smoothFootYawL = 0;
+            s.smoothFootYawR = 0;
+            s.smoothFootPitchL = 0;
+            s.smoothFootPitchR = 0;
+            s.prevWorldFootL = null;
+            s.prevWorldFootR = null;
+
+            s.aiTimer = 0.08 + i * 0.05;
+            s.aiSide = 'R';
+            s.aiTargetRadius = 8.85 + i * 0.32;
+
+            updateSkaterRig(s, 0.016, true);
+          }
+
+          input.keyLeft = false;
+          input.keyRight = false;
+          input.keyCross = false;
+          input.touchCross = false;
+          input.dragLeft = false;
+          input.dragRight = false;
+          input.leftJust = false;
+          input.rightJust = false;
+          dragNormX = 0;
+          syncCrossButtonVisual();
+          updateDragPadVisuals();
+        }
+
+        // ============================================================
+        // 8. INPUT HANDLING (KEYBOARD + TWO-HAND TOUCH DRAG PAD)
+        // ============================================================
+        const input = {
+          keyLeft: false,
+          keyRight: false,
+          keyCross: false,
+          touchCross: false,
+          dragLeft: false,
+          dragRight: false,
+          leftJust: false,
+          rightJust: false,
+          get left() { return this.keyLeft || this.dragLeft; },
+          get right() { return this.keyRight || this.dragRight; },
+          get cross() { return this.keyCross || this.touchCross; }
+        };
+
+        let dragPointerId = null;
+        let dragNormX = 0;
+        let crossPointerId = null;
+
+        function syncCrossButtonVisual() {
+          if (!btnCrossEl) return;
+          btnCrossEl.classList.toggle('active-hold', input.cross);
+        }
+
+        function updateDragPadVisuals() {
+          if (!dragThumb || !dragFill) return;
+          const padW = dragPad ? dragPad.clientWidth : 176;
+          const thumbW = dragThumb ? dragThumb.clientWidth : 40;
+          const maxShift = Math.max(30, (padW - thumbW - 20) * 0.48);
+          dragThumb.style.transform = `translateX(${(dragNormX * maxShift).toFixed(1)}px)`;
+          if (dragNormX < -0.02) {
+            const pct = Math.min(50, Math.abs(dragNormX) * 50);
+            dragFill.style.left = `${50 - pct}%`;
+            dragFill.style.width = `${pct}%`;
+          } else if (dragNormX > 0.02) {
+            const pct = Math.min(50, dragNormX * 50);
+            dragFill.style.left = '50%';
+            dragFill.style.width = `${pct}%`;
+          } else {
+            dragFill.style.left = '50%';
+            dragFill.style.width = '0%';
+          }
+          if (dragLeftLabel) {
+            dragLeftLabel.className = input.left
+              ? 'text-sky-300 font-black transition'
+              : 'text-slate-200/85 transition';
+          }
+          if (dragRightLabel) {
+            dragRightLabel.className = input.right
+              ? 'text-sky-300 font-black transition'
+              : 'text-slate-200/85 transition';
+          }
+        }
+
+        function applyDragX(clientX) {
+          if (!dragPad) return;
+          const rect = dragPad.getBoundingClientRect();
+          const norm = clamp(((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1);
+          dragNormX = norm;
+          const prevL = input.dragLeft;
+          const prevR = input.dragRight;
+          input.dragLeft = norm < -0.06;
+          input.dragRight = norm > 0.06;
+          if (input.dragLeft && !prevL) input.leftJust = true;
+          if (input.dragRight && !prevR) input.rightJust = true;
+          updateDragPadVisuals();
+        }
+
+        if (dragPad) {
+          dragPad.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            ensureAudio();
+            if (state.settingsOpen) setSettingsOpen(false);
+            dragPointerId = e.pointerId;
+            try { dragPad.setPointerCapture(e.pointerId); } catch (_) {}
+            applyDragX(e.clientX);
+          });
+          dragPad.addEventListener('pointermove', (e) => {
+            if (e.pointerId !== dragPointerId) return;
+            e.preventDefault();
+            applyDragX(e.clientX);
+          });
+          const endDrag = (e) => {
+            if (e.pointerId !== dragPointerId) return;
+            ensureAudio();
+            dragPointerId = null;
+            dragNormX = 0;
+            input.dragLeft = false;
+            input.dragRight = false;
+            updateDragPadVisuals();
+          };
+          dragPad.addEventListener('pointerup', endDrag);
+          dragPad.addEventListener('pointercancel', endDrag);
+        }
+
+        if (btnCrossEl) {
+          btnCrossEl.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            ensureAudio();
+            if (state.settingsOpen) setSettingsOpen(false);
+            crossPointerId = e.pointerId;
+            try { btnCrossEl.setPointerCapture(e.pointerId); } catch (_) {}
+            input.touchCross = true;
+            syncCrossButtonVisual();
+          });
+          const endCross = (e) => {
+            if (e.pointerId !== crossPointerId) return;
+            ensureAudio();
+            crossPointerId = null;
+            input.touchCross = false;
+            syncCrossButtonVisual();
+          };
+          btnCrossEl.addEventListener('pointerup', endCross);
+          btnCrossEl.addEventListener('pointercancel', endCross);
+        }
+
+        window.addEventListener('keydown', (e) => {
+          ensureAudio();
+          if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+            if (!input.keyLeft) input.leftJust = true;
+            input.keyLeft = true;
+            dragNormX = -0.85;
+            updateDragPadVisuals();
+          } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+            if (!input.keyRight) input.rightJust = true;
+            input.keyRight = true;
+            dragNormX = 0.85;
+            updateDragPadVisuals();
+          } else if (e.code === 'Space') {
+            e.preventDefault();
+            input.keyCross = true;
+            syncCrossButtonVisual();
+          } else if (e.code === 'KeyR' && state.phase !== 'menu') {
+            startRace(state.mode);
+          } else if (e.code === 'KeyC' && state.phase !== 'menu') {
+            cycleCamera();
+          } else if (e.code === 'KeyF') {
+            toggleFullscreen();
+          }
+        });
+
+        window.addEventListener('keyup', (e) => {
+          if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+            input.keyLeft = false;
+            dragNormX = input.keyRight ? 0.85 : 0;
+            updateDragPadVisuals();
+          } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+            input.keyRight = false;
+            dragNormX = input.keyLeft ? -0.85 : 0;
+            updateDragPadVisuals();
+          } else if (e.code === 'Space') {
+            input.keyCross = false;
+            syncCrossButtonVisual();
+          }
+        });
+
+        // Camera orbit drag on main 3D canvas (also dismisses open mobile settings drawer)
+        let camDragId = null;
+        let camDragLastX = 0;
+        let camDragLastY = 0;
+        glCanvas.addEventListener('pointerdown', (e) => {
+          if (state.settingsOpen) setSettingsOpen(false);
+          camDragId = e.pointerId;
+          camDragLastX = e.clientX;
+          camDragLastY = e.clientY;
+        });
+        window.addEventListener('pointermove', (e) => {
+          if (e.pointerId !== camDragId) return;
+          const dx = e.clientX - camDragLastX;
+          const dy = e.clientY - camDragLastY;
+          camDragLastX = e.clientX;
+          camDragLastY = e.clientY;
+          state.orbitYawOffset = clamp(state.orbitYawOffset - dx * 0.0055, -1.6, 1.6);
+          state.orbitPitchOffset = clamp(state.orbitPitchOffset + dy * 0.004, -0.35, 0.75);
+        });
+        window.addEventListener('pointerup', (e) => {
+          if (e.pointerId === camDragId) camDragId = null;
+        });
+
+        // ============================================================
+        // 9. SKATER PHYSICS, PUSHES, RECOVERY, CORNER CROSS & AI
+        // ============================================================
+        function startStraightPush(s, foot) {
+          const fromRecoverySwitch = s.jjikgi.active && s.jjikgi.foot !== foot && s.jjikgi.t >= 0.58;
+          if (s.jjikgi.active || s.pushFoot || s.crossPhase !== 'glide') {
+            beginStrideBlend(s, fromRecoverySwitch ? 11.5 : 14.5);
+          }
+          s.pushFoot = foot;
+          s.pushProgress = 0.06;
+          s.pushHeldLock = null;
+          s.fullPushAwarded = false;
+          s.lastPushFoot = foot;
+          s.jjikgi.active = false;
+          s.jjikgi.t = 0;
+          s.jjikgi.holdTime = 0;
+
+          const startBoost = s.speed < 9.5 ? 2.65 : 1.38;
+          const stamFactor = 0.74 + (s.stamina / 100) * 0.26;
+          const recoveryBonus = fromRecoverySwitch ? 0.72 : 0;
+          const impulse = (1.62 * startBoost + recoveryBonus) * stamFactor * (s.cfg.isPlayer ? 1.0 : s.cfg.aiSkill);
+          s.speed = Math.min(18.8, s.speed + impulse);
+          s.stamina = Math.max(0, s.stamina - 3.0);
+
+          const carveKick = (foot === 'R' ? -1 : 1) * (0.042 + clamp(s.speed / 16, 0, 1) * 0.028);
+          s.angle = wrapAngle(s.angle + carveKick);
+
+          const sideAngle = s.angle + (foot === 'R' ? Math.PI / 2 : -Math.PI / 2);
+          emitIceSpray(
+            s.x + Math.cos(sideAngle) * 0.35, 0.05, s.z + Math.sin(sideAngle) * 0.35,
+            Math.cos(sideAngle) * 2.8, Math.sin(sideAngle) * 2.8, 7
+          );
+          if (s.cfg.isPlayer && state.mode === 'play') {
+            playIceScrape(0.55);
+            if (fromRecoverySwitch) {
+              showNotice('✨ 리커버리 전환 보너스!', 1.0);
+              playTone(640, 0.07, 'triangle', 0.08);
+            }
+          }
+        }
+
+        function startCornerRightPush(s) {
+          s.crossStartL.copy(s.smoothFootL);
+          s.crossStartR.copy(s.smoothFootR);
+          s.crossPhase = 'rightPush';
+          s.crossAnimT = 0.04;
+          s.stamina = Math.max(0, s.stamina - 2.6);
+          const stamFactor = 0.74 + (s.stamina / 100) * 0.26;
+          const boost = (1.28 + Math.min(0.45, s.crossCombo * 0.08)) * stamFactor * (s.cfg.isPlayer ? 1.0 : s.cfg.aiSkill);
+          s.speed = Math.min(18.8, s.speed + boost);
+          if (s.cfg.isPlayer && state.mode === 'play') playIceScrape(0.6);
+        }
+
+        function startCornerUnderpush(s) {
+          s.crossStartL.copy(s.smoothFootL);
+          s.crossStartR.copy(s.smoothFootR);
+          s.crossPhase = 'underpush';
+          s.underAnimT = 0.02;
+          s.crossCombo = Math.min(8, s.crossCombo + 1);
+          s.stamina = Math.max(0, s.stamina - 3.1);
+          const stamFactor = 0.74 + (s.stamina / 100) * 0.26;
+          const boost = (1.52 + Math.min(0.65, s.crossCombo * 0.10)) * stamFactor * (s.cfg.isPlayer ? 1.0 : s.cfg.aiSkill);
+          s.speed = Math.min(19.0, s.speed + boost);
+          if (s.cfg.isPlayer && state.mode === 'play') {
+            playIceScrape(0.75);
+            if (s.crossCombo >= 3) {
+              playTone(640 + s.crossCombo * 30, 0.08, 'triangle', 0.08);
+            }
+          }
+        }
+
+        function updateSkaterPhysicsCommon(s, ctrl, dt) {
+          const prevAngle = s.angle;
+          const m = getTrackMetrics(s.x, s.z);
+          const stamMult = 0.72 + (s.stamina / 100) * 0.28;
+          const skillMult = s.cfg.isPlayer ? 1.0 : s.cfg.aiSkill;
+
+          if (ctrl.leftJust) {
+            s.inputBuffer.side = 'L';
+            s.inputBuffer.timer = 0.18;
+          } else if (ctrl.rightJust) {
+            s.inputBuffer.side = 'R';
+            s.inputBuffer.timer = 0.18;
+          } else if (s.inputBuffer.timer > 0) {
+            s.inputBuffer.timer = Math.max(0, s.inputBuffer.timer - dt);
+            if (s.inputBuffer.timer <= 0) s.inputBuffer.side = null;
+          }
+
+          const wasCorner = s.inCornerPosture;
+          s.inCornerPosture = Boolean(ctrl.cross);
+
+          if (wasCorner && !s.inCornerPosture) {
+            const wasRightPushing = s.crossPhase === 'rightPush';
+            const prevCrossT = s.crossAnimT;
+            beginStrideBlend(s, 11.0);
+            s.crossPhase = 'glide';
+            s.crossAnimT = 0;
+            s.underAnimT = 0;
+            s.crossCombo = 0;
+            s.pushHeldLock = null;
+
+            if (ctrl.left || s.inputBuffer.side === 'L') {
+              startStraightPush(s, 'R');
+              if (wasRightPushing) s.pushProgress = clamp(prevCrossT * 0.65, 0.10, 0.55);
+              s.inputBuffer.side = null;
+              s.inputBuffer.timer = 0;
+            } else if (ctrl.right || s.inputBuffer.side === 'R') {
+              startStraightPush(s, 'L');
+              s.inputBuffer.side = null;
+              s.inputBuffer.timer = 0;
+            }
+          } else if (!wasCorner && s.inCornerPosture) {
+            beginStrideBlend(s, 12.0);
+            s.pushFoot = null;
+            s.pushProgress = 0;
+            s.jjikgi.active = false;
+            s.crossPhase = 'glide';
+            s.crossAnimT = 0;
+            s.underAnimT = 0;
+          }
+
+          if (s.inCornerPosture) {
+            const effR = clamp(m.radius, 7.6, 13.5);
+            const naturalTurn = s.speed > 1.2 ? -(s.speed / effR) * 1.04 : 0;
+            let extraTurn = 0;
+            if (s.crossPhase === 'rightPush') {
+              extraTurn = -0.18 * clamp(s.speed / 12, 0.25, 1.15);
+            } else if (s.crossPhase === 'underpush') {
+              extraTurn = -0.32 * clamp(s.speed / 12, 0.30, 1.20);
+            } else if (ctrl.left) {
+              extraTurn = -0.20 * clamp(s.speed / 12, 0.2, 1.0);
+            } else if (ctrl.right) {
+              extraTurn = 0.12 * clamp(s.speed / 12, 0.2, 1.0);
+            }
+            s.angle = wrapAngle(s.angle + (naturalTurn + extraTurn) * dt);
+
+            if (s.crossPhase === 'glide') {
+              s.stamina = Math.min(100, s.stamina + 16.0 * dt);
+              if (ctrl.leftJust || s.inputBuffer.side === 'L' || (ctrl.left && s.speed > 2.0)) {
+                startCornerRightPush(s);
+                s.inputBuffer.side = null;
+                s.inputBuffer.timer = 0;
+              } else if (ctrl.rightJust || s.inputBuffer.side === 'R') {
+                startCornerUnderpush(s);
+                s.inputBuffer.side = null;
+                s.inputBuffer.timer = 0;
+              }
+            } else if (s.crossPhase === 'rightPush') {
+              const holdR = ctrl.left;
+              const rate = holdR ? 1.85 : 3.2;
+              s.crossAnimT += dt * rate;
+              if (s.crossAnimT < 0.80) {
+                s.speed = Math.min(18.8, s.speed + (holdR ? 3.4 : 1.8) * stamMult * skillMult * dt);
+              }
+              if ((ctrl.rightJust || s.inputBuffer.side === 'R') && s.crossAnimT >= 0.30) {
+                startCornerUnderpush(s);
+                s.inputBuffer.side = null;
+                s.inputBuffer.timer = 0;
+              } else if (s.crossAnimT >= 1.0) {
+                s.crossPhase = 'glide';
+                s.crossAnimT = 0;
+              }
+            } else if (s.crossPhase === 'underpush') {
+              s.underAnimT += dt * 1.48;
+              if (s.underAnimT < 0.54) {
+                s.speed = Math.min(19.0, s.speed + 4.2 * stamMult * skillMult * dt);
+              } else {
+                s.stamina = Math.min(100, s.stamina + 11.0 * dt);
+              }
+              if ((ctrl.leftJust || s.inputBuffer.side === 'L') && s.underAnimT >= 0.62) {
+                startCornerRightPush(s);
+                s.inputBuffer.side = null;
+                s.inputBuffer.timer = 0;
+              } else if (s.underAnimT >= 1.0) {
+                s.crossPhase = 'glide';
+                s.underAnimT = 0;
+                if (ctrl.left || s.inputBuffer.side === 'L') {
+                  startCornerRightPush(s);
+                  s.inputBuffer.side = null;
+                  s.inputBuffer.timer = 0;
+                }
+              }
+            }
+          } else {
+            if (ctrl.leftJust && s.pushFoot !== 'R') {
+              startStraightPush(s, 'R');
+              s.inputBuffer.side = null;
+              s.inputBuffer.timer = 0;
+            } else if (ctrl.rightJust && s.pushFoot !== 'L') {
+              startStraightPush(s, 'L');
+              s.inputBuffer.side = null;
+              s.inputBuffer.timer = 0;
+            } else if (!s.pushFoot) {
+              if (ctrl.left && s.pushHeldLock !== 'R' && !(s.jjikgi.active && s.jjikgi.foot === 'R')) {
+                startStraightPush(s, 'R');
+              } else if (ctrl.right && s.pushHeldLock !== 'L' && !(s.jjikgi.active && s.jjikgi.foot === 'L')) {
+                startStraightPush(s, 'L');
+              }
+            }
+
+            if (s.pushFoot) {
+              const holdingThis = (s.pushFoot === 'R' && ctrl.left) || (s.pushFoot === 'L' && ctrl.right);
+              const holdingOpposite = (s.pushFoot === 'R' && ctrl.right) || (s.pushFoot === 'L' && ctrl.left);
+
+              if (holdingOpposite && s.pushProgress >= 0.14) {
+                startStraightPush(s, s.pushFoot === 'R' ? 'L' : 'R');
+              } else {
+                const extRate = holdingThis ? 1.48 : 3.85;
+                s.pushProgress = Math.min(1.0, s.pushProgress + dt * extRate);
+
+                const drivePower = holdingThis ? (3.2 + 2.8 * smoothstep01(s.pushProgress)) : 1.6;
+                s.speed = Math.min(18.8, s.speed + drivePower * stamMult * skillMult * dt);
+                s.stamina = Math.max(0, s.stamina - (holdingThis ? 5.2 : 2.0) * dt);
+
+                const carveSign = s.pushFoot === 'R' ? -1 : 1;
+                const carveStrength = 0.72 + 0.56 * smoothstep01(s.pushProgress);
+                s.angle = wrapAngle(s.angle + carveSign * carveStrength * dt);
+
+                if (s.pushProgress >= 0.92 && holdingThis && !s.fullPushAwarded) {
+                  s.fullPushAwarded = true;
+                  s.speed = Math.min(18.8, s.speed + 1.50 * stamMult * skillMult);
+                  if (s.cfg.isPlayer && state.mode === 'play') {
+                    showNotice('🔥 풀 푸시 → 직선 리커버리!', 1.2);
+                    playTone(740, 0.08, 'triangle', 0.08);
+                  }
+                }
+
+                if (s.pushProgress >= 1.0 || (!holdingThis && s.pushProgress >= 0.34)) {
+                  const finishedFoot = s.pushFoot;
+                  const deepPush = s.fullPushAwarded || s.pushProgress >= 0.74;
+                  s.pushHeldLock = holdingThis ? finishedFoot : null;
+                  s.pushFoot = null;
+                  s.pushProgress = 0;
+                  if (deepPush) {
+                    s.jjikgi.active = true;
+                    s.jjikgi.foot = finishedFoot;
+                    s.jjikgi.t = 0;
+                    s.jjikgi.holdTime = 0;
+                    s.jjikgi.startPos.copy(finishedFoot === 'R' ? s.smoothFootR : s.smoothFootL);
+                  }
+                }
+              }
+            } else {
+              if (!ctrl.left && !ctrl.right) s.pushHeldLock = null;
+              if (s.jjikgi.active) {
+                const stillHoldingSame = (s.jjikgi.foot === 'R' && ctrl.left) || (s.jjikgi.foot === 'L' && ctrl.right);
+                s.jjikgi.t = Math.min(1.0, s.jjikgi.t + dt * 1.90);
+                s.stamina = Math.min(100, s.stamina + 28.0 * dt);
+                if (s.jjikgi.t >= 1.0) {
+                  s.jjikgi.holdTime += dt;
+                  if (!stillHoldingSame && s.jjikgi.holdTime >= 0.38) {
+                    beginStrideBlend(s, 7.8);
+                    s.jjikgi.active = false;
+                  }
+                }
+              } else {
+                s.stamina = Math.min(100, s.stamina + 24.0 * dt);
+              }
+            }
+          }
+
+          if (state.assistEnabled || !s.cfg.isPlayer || state.mode === 'spectate') {
+            const angDiff = wrapAngle(m.tangentAngle - s.angle);
+            const isAI = !s.cfg.isPlayer || state.mode === 'spectate';
+            const desiredMinR = 8.45;
+            const desiredMaxR = 12.8;
+
+            let radialCorr = 0;
+            if (m.radius < desiredMinR) {
+              radialCorr = (desiredMinR - m.radius) * 0.42;
+            } else if (m.radius > desiredMaxR) {
+              radialCorr = -(m.radius - desiredMaxR) * 0.48;
+            }
+
+            if (isAI) {
+              const targetDiff = s.aiTargetRadius - m.radius;
+              const desiredAngle = wrapAngle(m.tangentAngle + clamp(targetDiff * 0.24, -0.45, 0.45));
+              const aiErr = wrapAngle(desiredAngle - s.angle);
+              s.angle = wrapAngle(s.angle + aiErr * clamp(dt * 4.4, 0, 1));
+            } else {
+              const pushRelax = (!s.inCornerPosture && s.pushFoot) ? 0.36 : 1.0;
+              const cornerBoost = m.inCorner ? (s.inCornerPosture ? 2.4 : 1.05) : 1.15;
+              const headingAssist = Math.abs(angDiff) > 0.14 ? angDiff * cornerBoost * pushRelax : 0;
+              s.angle = wrapAngle(s.angle + (headingAssist + radialCorr * 1.4) * dt);
+            }
+          }
+
+          const singleBladeGlideBonus = (!s.inCornerPosture && s.jjikgi.active) ? 0.72 : 1.0;
+          const iceDrag = 0.28 * singleBladeGlideBonus;
+          const aeroDrag = 0.0056 * s.speed * s.speed * singleBladeGlideBonus;
+          const cornerScrub = (m.inCorner && !s.inCornerPosture && s.speed > 7) ? 0.65 : 0;
+          s.speed = Math.max(0, s.speed - (iceDrag + aeroDrag + cornerScrub) * dt);
+
+          s.vx = Math.cos(s.angle) * s.speed;
+          s.vz = Math.sin(s.angle) * s.speed;
+          s.x += s.vx * dt;
+          s.z += s.vz * dt;
+
+          const rawYaw = wrapAngle(s.angle - prevAngle) / Math.max(dt, 0.001);
+          s.yawRate = lerp(s.yawRate, rawYaw, clamp(dt * 11, 0, 1));
+          const ac = s.speed * Math.abs(s.yawRate);
+          s.centripetalG = lerp(s.centripetalG, clamp(ac / 9.81, 0, 2.2), clamp(dt * 9, 0, 1));
+        }
+
+        function updatePlayer(dt) {
+          const p = skaters[0];
+          const ctrl = {
+            left: input.left,
+            right: input.right,
+            cross: input.cross,
+            leftJust: input.leftJust,
+            rightJust: input.rightJust
+          };
+          input.leftJust = false;
+          input.rightJust = false;
+          updateSkaterPhysicsCommon(p, ctrl, dt);
+        }
+
+        function updateAI(s, dt) {
+          const lookDist = clamp(s.speed * 0.24, 1.5, 4.2);
+          const lx = s.x + Math.cos(s.angle) * lookDist;
+          const lz = s.z + Math.sin(s.angle) * lookDist;
+          const mNow = getTrackMetrics(s.x, s.z);
+          const mAhead = getTrackMetrics(lx, lz);
+          const wantCorner = mNow.inCorner || mAhead.inCorner;
+
+          const ctrl = { left: false, right: false, cross: wantCorner, leftJust: false, rightJust: false };
+          s.aiTimer -= dt;
+
+          if (wantCorner) {
+            if (s.crossPhase === 'glide' && s.aiTimer <= 0) {
+              ctrl.leftJust = true;
+              ctrl.left = true;
+              s.aiTimer = 0.28 + Math.random() * 0.08;
+            } else if (s.crossPhase === 'rightPush') {
+              ctrl.left = true;
+              if (s.crossAnimT >= 0.62) {
+                ctrl.rightJust = true;
+                ctrl.right = true;
+                s.aiTimer = 0.16;
+              }
+            } else if (s.crossPhase === 'underpush') {
+              if (s.underAnimT >= 0.88) {
+                ctrl.leftJust = true;
+                ctrl.left = true;
+              }
+            }
+          } else {
+            if (s.aiTimer <= 0) {
+              s.aiSide = s.aiSide === 'R' ? 'L' : 'R';
+              s.aiTimer = s.speed < 9.5 ? 0.36 : 0.96 + Math.random() * 0.18;
+              if (s.aiSide === 'R') ctrl.leftJust = true;
+              else ctrl.rightJust = true;
+            }
+            if (s.aiSide === 'R') ctrl.left = true;
+            else ctrl.right = true;
+          }
+
+          if (Math.random() < dt * 0.5) {
+            s.aiTargetRadius = clamp(8.65 + s.cfg.laneOffset * 0.28 + (Math.random() - 0.5) * 0.65, 8.45, 10.6);
+          }
+
+          updateSkaterPhysicsCommon(s, ctrl, dt);
+        }
+
+        // ============================================================
+        // 10. COLLISIONS, LAP COUNTING & CORNER BLOCK RULES
+        // ============================================================
+        function resolveSkaterCollisions() {
+          const minDist = 0.72;
+          for (let i = 0; i < skaters.length; i++) {
+            for (let j = i + 1; j < skaters.length; j++) {
+              const a = skaters[i];
+              const b = skaters[j];
+              const dx = b.x - a.x;
+              const dz = b.z - a.z;
+              const d = Math.hypot(dx, dz);
+              if (d > 0.0001 && d < minDist) {
+                const overlap = (minDist - d) * 0.52;
+                const nx = dx / d;
+                const nz = dz / d;
+                a.x -= nx * overlap;
+                a.z -= nz * overlap;
+                b.x += nx * overlap;
+                b.z += nz * overlap;
+                a.speed *= 0.992;
+                b.speed *= 0.992;
+              }
+            }
+          }
+        }
+
+        function updateLapAndBounds(s, dt) {
+          if (s.blockWarnCooldown > 0) s.blockWarnCooldown -= dt;
+
+          const pad = 0.58;
+          const straightLimitX = TRACK.rinkHalfX - TRACK.boardCornerR;
+          const maxCornerR = TRACK.boardCornerR - pad;
+
+          if (Math.abs(s.x) > straightLimitX) {
+            const cx = Math.sign(s.x) * straightLimitX;
+            const dx = s.x - cx;
+            const dz = s.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > maxCornerR && dist > 1e-4) {
+              const nx = dx / dist;
+              const nz = dz / dist;
+              s.x = cx + nx * maxCornerR;
+              s.z = nz * maxCornerR;
+              const dot = s.vx * nx + s.vz * nz;
+              if (dot > 0) {
+                s.vx -= 1.35 * dot * nx;
+                s.vz -= 1.35 * dot * nz;
+                s.angle = Math.atan2(s.vz, s.vx);
+                s.speed *= 0.72;
+                if (s.cfg.isPlayer && state.mode === 'play') playTone(160, 0.12, 'sawtooth', 0.09);
+              }
+            }
+          } else {
+            const maxZ = TRACK.rinkHalfZ - pad;
+            if (Math.abs(s.z) > maxZ) {
+              s.z = Math.sign(s.z) * maxZ;
+              s.vz = -s.vz * 0.35;
+              s.angle = Math.atan2(s.vz, s.vx);
+              s.speed *= 0.75;
+              if (s.cfg.isPlayer && state.mode === 'play') playTone(160, 0.12, 'sawtooth', 0.09);
+            }
+          }
+
+          const m = getTrackMetrics(s.x, s.z);
+          if (m.inCorner && m.radius < TRACK.blockR - 0.12 && !s.dq && !s.finished) {
+            if (state.blockDqEnabled) {
+              s.dq = true;
+              if (s.cfg.isPlayer && state.mode === 'play') {
+                showNotice('⚠️ 코너 블록 침범 실격 (PEN)', 2.8);
+                playTone(180, 0.35, 'sawtooth', 0.14);
+                showFinishOverlay(true);
+              }
+            } else if (s.cfg.isPlayer && state.mode === 'play' && s.blockWarnCooldown <= 0) {
+              s.blockWarnCooldown = 2.0;
+              showNotice('⚠️ 코너 블록 침범 (계속 진행)', 1.5);
+              playTone(300, 0.10, 'square', 0.08);
+            }
+          }
+
+          s.prevProgress = s.progress;
+          s.progress = m.progress;
+
+          if (s.progress > 0.38 && s.progress < 0.68) {
+            s.passedHalf = true;
+          }
+
+          if (s.passedHalf && s.prevProgress > 0.78 && s.progress < 0.22 && !s.finished) {
+            s.passedHalf = false;
+            s.lap += 1;
+            if (s.lap > state.totalLaps) {
+              s.finished = true;
+              s.finishTime = state.raceTime;
+              if (s.cfg.isPlayer && state.mode === 'play') {
+                playTone(880, 0.30, 'triangle', 0.14);
+                showFinishOverlay(false);
+              }
+            } else if (s.cfg.isPlayer && state.mode === 'play') {
+              if (s.lap === state.totalLaps) {
+                showNotice('🔔 FINAL LAP! 마지막 바퀴!', 2.2);
+                playTone(1040, 0.28, 'sine', 0.14);
+              } else {
+                showNotice(`LAP ${s.lap} / ${state.totalLaps}`, 1.2);
+                playTone(680, 0.12, 'sine', 0.09);
+              }
+            }
+          }
+
+          if (s.lap === 1 && !s.passedHalf && s.progress > 0.85) {
+            s.totalProgress = s.progress - 1;
+          } else {
+            s.totalProgress = (s.lap - 1) + s.progress;
+          }
+        }
+
+        function getSortedStandings() {
+          return [...skaters].sort((a, b) => {
+            if (a.dq !== b.dq) return a.dq ? 1 : -1;
+            if (a.finished && b.finished) return a.finishTime - b.finishTime;
+            if (a.finished !== b.finished) return a.finished ? -1 : 1;
+            return b.totalProgress - a.totalProgress;
+          });
+        }
+
+        // ============================================================
+        // 11. BIOMECHANICAL BODY DYNAMICS & 3D RIG IK
+        // ============================================================
+        function updateSkaterBodyDynamics(s, dt) {
+          const eqBank = Math.atan(s.centripetalG * 1.24);
+          const sign = s.yawRate < 0 ? 1 : -1;
+
+          let pushLean = 0;
+          if (!s.inCornerPosture && s.pushFoot) {
+            const pSnap = 1 - Math.pow(1 - clamp(s.pushProgress, 0, 1), 2.2);
+            pushLean = (s.pushFoot === 'R' ? 1 : -1) * (0.16 + 0.24 * pSnap);
+          } else if (!s.inCornerPosture && s.jjikgi.active) {
+            const recT = smoothstep01(s.jjikgi.t);
+            pushLean = (s.jjikgi.foot === 'R' ? 1 : -1) * lerp(0.32, 0.15, recT);
+          }
+
+          const rawBank = eqBank * sign + pushLean;
+          const targetBank = state.phase === 'menu' ? 0 : clamp(rawBank, -0.52, 1.02);
+          const bankLerpSpeed = (!s.inCornerPosture && s.pushFoot) ? 15.0 : 9.0;
+          s.bankRad = lerp(s.bankRad, targetBank, clamp(dt * bankLerpSpeed, 0, 1));
+
+          const leanFactor = smoothstep01((s.bankRad - 0.48) / 0.30);
+          const gFactor = smoothstep01((s.centripetalG - 0.52) / 0.45);
+          const targetTouch = (s.inCornerPosture && s.speed > 6.0) ? leanFactor * gFactor : 0;
+          s.iceTouchFactor = lerp(s.iceTouchFactor, targetTouch, clamp(dt * 8.5, 0, 1));
+
+          if (s.iceTouchAudioCooldown > 0) s.iceTouchAudioCooldown -= dt;
+
+          if (s.strideBlend.active) {
+            s.strideBlend.t = Math.min(1, s.strideBlend.t + dt * (s.strideBlend.rate || 12.0));
+            if (s.strideBlend.t >= 1) s.strideBlend.active = false;
+          }
+        }
+
+        function updateSkaterRig(s, dt, instant) {
+          const rig = s.rig;
+          rig.root.position.set(s.x, 0, s.z);
+          rig.root.rotation.set(0, Math.PI / 2 - s.angle, 0);
+
+          const isCorner = s.inCornerPosture && s.bankRad > 0.14;
+          const recActive = !isCorner && !s.pushFoot && s.jjikgi.active;
+          const recT = recActive ? smoothstep01(s.jjikgi.t) : 0;
+          const pSnap = s.pushFoot ? (1 - Math.pow(1 - clamp(s.pushProgress, 0, 1), 2.25)) : 0;
+          const pushDrop = s.pushFoot ? pSnap * 0.11 : (recActive ? lerp(0.10, 0.075, recT) : 0);
+          const crouch = clamp(0.18 + (s.speed / 15) * 0.12 + pushDrop + (isCorner ? 0.10 : 0), 0.16, 0.44);
+          const leanCos = Math.cos(Math.abs(s.bankRad) * 0.72);
+          const hipY = Math.max(0.45, (0.88 - crouch) * leanCos);
+
+          const hipInX = Math.sin(Math.max(0, s.bankRad)) * 0.52;
+          const straightShiftX = s.pushFoot === 'R'
+            ? (0.10 + 0.15 * pSnap)
+            : s.pushFoot === 'L'
+              ? -(0.10 + 0.15 * pSnap)
+              : recActive
+                ? (s.jjikgi.foot === 'R' ? lerp(0.24, 0.17, recT) : -lerp(0.24, 0.17, recT))
+                : 0;
+          const pelvisX = isCorner ? (0.06 + hipInX) : (straightShiftX + Math.sin(s.bankRad) * 0.18);
+
+          rig.pelvis.position.set(pelvisX, hipY, 0);
+          rig.pelvis.rotation.order = 'ZXY';
+          rig.pelvis.rotation.set(0.55 + crouch * 0.65, 0, -s.bankRad * 1.05);
+
+          const torsoRoll = -s.bankRad * 0.18;
+          rig.torso.position.set(pelvisX, hipY + 0.04, 0.02);
+          rig.torso.rotation.order = 'ZXY';
+          rig.torso.rotation.set(0.76 + crouch * 0.45, isCorner ? 0.10 : 0, torsoRoll);
+          rig.torso.updateMatrix();
+
+          const headOffsetX = -Math.sin(torsoRoll) * 0.36;
+          rig.headGroup.position.set(pelvisX + headOffsetX, hipY + 0.38, 0.34);
+          rig.headGroup.rotation.order = 'ZXY';
+          rig.headGroup.rotation.set(0.08, isCorner ? 0.28 : 0, -s.bankRad * 0.14);
+
+          const targetFootL = new THREE.Vector3(0.16, ANKLE_ICE_Y, 0.06);
+          const targetFootR = new THREE.Vector3(-0.16, ANKLE_ICE_Y, -0.02);
+          let footYawL = 0;
+          let footYawR = 0;
+          let footPitchL = 0;
+          let footPitchR = 0;
+
+          if (isCorner) {
+            if (s.crossPhase === 'rightPush') {
+              const rawT = clamp(s.crossAnimT, 0, 1);
+              const driveT = 1 - Math.pow(1 - clamp(rawT / 0.80, 0, 1), 1.9);
+              const liftT = smoothstep01((rawT - 0.72) / 0.28);
+              targetFootL.set(
+                lerp(s.crossStartL.x, 0.15, smoothstep01(rawT / 0.25)),
+                lerp(s.crossStartL.y, ANKLE_ICE_Y, smoothstep01(rawT / 0.20)),
+                lerp(s.crossStartL.z, 0.07, smoothstep01(rawT / 0.25))
+              );
+              const rStartX = lerp(s.crossStartR.x, -0.14, smoothstep01(rawT / 0.18));
+              const rStartZ = lerp(s.crossStartR.z, -0.02, smoothstep01(rawT / 0.18));
+              targetFootR.set(
+                rStartX - driveT * 0.54 + liftT * 0.08,
+                ANKLE_ICE_Y + liftT * 0.11,
+                rStartZ - driveT * 0.16 + liftT * 0.05
+              );
+              footYawL = 0.06;
+              footYawR = lerp(-0.04, -0.14, driveT) + liftT * 0.08;
+              footPitchR = liftT * 0.16;
+            } else if (s.crossPhase === 'underpush') {
+              const u = clamp(s.underAnimT, 0, 1);
+
+              if (u < 0.34) {
+                const cT = smoothstep01(u / 0.34);
+                const liftArc = Math.sin(cT * Math.PI);
+                targetFootR.set(
+                  lerp(s.crossStartR.x, 0.24, cT),
+                  lerp(s.crossStartR.y, ANKLE_ICE_Y, cT) + liftArc * 0.145,
+                  lerp(s.crossStartR.z, 0.20, cT) + liftArc * 0.09
+                );
+                footYawR = lerp(-0.08, 0.11, cT);
+                footPitchR = liftArc * 0.18;
+              } else {
+                const gT = smoothstep01((u - 0.34) / 0.66);
+                targetFootR.set(lerp(0.24, -0.14, gT), ANKLE_ICE_Y, lerp(0.20, -0.02, gT));
+                footYawR = lerp(0.11, -0.04, gT);
+                footPitchR = 0;
+              }
+
+              if (u < 0.54) {
+                const pT = smoothstep01(u / 0.54);
+                const groundT = smoothstep01(u / 0.12);
+                targetFootL.set(
+                  lerp(s.crossStartL.x, -0.48, pT),
+                  lerp(s.crossStartL.y, ANKLE_ICE_Y, groundT),
+                  lerp(s.crossStartL.z, -0.18, pT)
+                );
+                footYawL = lerp(0.06, 0.02, pT);
+                footPitchL = 0;
+              } else {
+                const rT = smoothstep01((u - 0.54) / 0.46);
+                const om = 1 - rT;
+                const p0X = -0.48, p0Y = ANKLE_ICE_Y, p0Z = -0.18;
+                const p1X = -0.20, p1Y = ANKLE_ICE_Y + 0.145, p1Z = -0.44;
+                const p2X = 0.15,  p2Y = ANKLE_ICE_Y, p2Z = 0.07;
+                targetFootL.set(
+                  om * om * p0X + 2 * om * rT * p1X + rT * rT * p2X,
+                  om * om * p0Y + 2 * om * rT * p1Y + rT * rT * p2Y + Math.sin(rT * Math.PI) * 0.028,
+                  om * om * p0Z + 2 * om * rT * p1Z + rT * rT * p2Z
+                );
+                footYawL = lerp(0.02, 0.06, rT);
+                footPitchL = Math.sin(rT * Math.PI) * 0.20;
+              }
+            } else {
+              targetFootL.set(0.15, ANKLE_ICE_Y, 0.07);
+              targetFootR.set(-0.14, ANKLE_ICE_Y, -0.02);
+              footYawL = 0.06;
+              footYawR = -0.04;
+            }
+          } else if (s.pushFoot) {
+            if (s.pushFoot === 'R') {
+              targetFootL.set(0.17, ANKLE_ICE_Y, 0.09);
+              targetFootR.set(-0.17 - pSnap * 0.77, ANKLE_ICE_Y, -0.02 - pSnap * 0.14);
+              footYawL = 0.03;
+              footYawR = lerp(-0.04, -0.16, pSnap);
+            } else {
+              targetFootR.set(-0.17, ANKLE_ICE_Y, 0.09);
+              targetFootL.set(0.17 + pSnap * 0.77, ANKLE_ICE_Y, -0.02 - pSnap * 0.14);
+              footYawR = -0.03;
+              footYawL = lerp(0.04, 0.16, pSnap);
+            }
+          } else if (recActive) {
+            const rawT = clamp(s.jjikgi.t, 0, 1);
+            const u = smoothstep01(rawT);
+            const om = 1 - u;
+            const sign = s.jjikgi.foot === 'R' ? 1 : -1;
+            const p0 = s.jjikgi.startPos;
+            const p1X = -sign * 0.36;
+            const p1Y = ANKLE_ICE_Y + 0.135;
+            const p1Z = -0.45;
+            const p2X = sign * 0.09;
+            const p2Y = ANKLE_ICE_Y + 0.068;
+            const p2Z = -0.16;
+            const settleY = rawT >= 0.95 ? Math.sin(s.jjikgi.holdTime * 3.4) * 0.007 : 0;
+            const recX = om * om * p0.x + 2 * om * u * p1X + u * u * p2X;
+            const recY = om * om * p0.y + 2 * om * u * p1Y + u * u * p2Y + Math.sin(u * Math.PI) * 0.025 + settleY;
+            const recZ = om * om * p0.z + 2 * om * u * p1Z + u * u * p2Z;
+            const toeDip = 0.26 * smoothstep01(rawT / 0.38);
+
+            if (s.jjikgi.foot === 'R') {
+              targetFootL.set(0.17, ANKLE_ICE_Y, 0.09);
+              targetFootR.set(recX, recY, recZ);
+              footYawL = 0.03;
+              footYawR = lerp(-0.16, 0.05, u);
+              footPitchR = toeDip;
+            } else {
+              targetFootR.set(-0.17, ANKLE_ICE_Y, 0.09);
+              targetFootL.set(recX, recY, recZ);
+              footYawR = -0.03;
+              footYawL = lerp(0.16, -0.05, u);
+              footPitchL = toeDip;
+            }
+          }
+
+          if (s.strideBlend.active) {
+            const bW = smoothstep01(s.strideBlend.t);
+            targetFootL.lerpVectors(s.strideBlend.fromL, targetFootL, bW);
+            targetFootR.lerpVectors(s.strideBlend.fromR, targetFootR, bW);
+          }
+
+          const footBlend = instant ? 1 : clamp(dt * 36, 0, 1);
+          const rotBlend = instant ? 1 : clamp(dt * 24, 0, 1);
+          s.smoothFootL.lerp(targetFootL, footBlend);
+          s.smoothFootR.lerp(targetFootR, footBlend);
+          s.smoothFootYawL = lerp(s.smoothFootYawL, footYawL, rotBlend);
+          s.smoothFootYawR = lerp(s.smoothFootYawR, footYawR, rotBlend);
+          s.smoothFootPitchL = lerp(s.smoothFootPitchL, footPitchL, rotBlend);
+          s.smoothFootPitchR = lerp(s.smoothFootPitchR, footPitchR, rotBlend);
+
+          const cosB = Math.cos(s.bankRad * 0.85);
+          const sinB = Math.sin(s.bankRad * 0.85);
+          const hipL = new THREE.Vector3(pelvisX + 0.115 * cosB, hipY - 0.025 - 0.115 * sinB, 0);
+          const hipR = new THREE.Vector3(pelvisX - 0.115 * cosB, hipY - 0.025 + 0.115 * sinB, 0);
+
+          const maxLegLen = THIGH_LEN + SHIN_LEN - 0.015;
+          clampLegReachPreserveY(hipL, s.smoothFootL, maxLegLen);
+          clampLegReachPreserveY(hipR, s.smoothFootR, maxLegLen);
+
+          const poleL = new THREE.Vector3(0.28 + s.bankRad * 0.55, 0.15, 0.92).normalize();
+          const poleR = new THREE.Vector3(-0.28 + s.bankRad * 0.55, 0.15, 0.92).normalize();
+          const kneeLPos = new THREE.Vector3();
+          const kneeRPos = new THREE.Vector3();
+
+          if (recActive) {
+            const kneeTuckW = smoothstep01((s.jjikgi.t - 0.10) / 0.68);
+            if (s.jjikgi.foot === 'R') {
+              solveTwoBoneIK(hipL, s.smoothFootL, THIGH_LEN, SHIN_LEN, poleL, kneeLPos);
+              const tuckPoleR = new THREE.Vector3(kneeLPos.x - 0.035, kneeLPos.y - 0.065, kneeLPos.z - 0.115).sub(hipR).normalize();
+              poleR.lerp(tuckPoleR, kneeTuckW).normalize();
+              solveTwoBoneIK(hipR, s.smoothFootR, THIGH_LEN, SHIN_LEN, poleR, kneeRPos);
+              pushPointClearOfSegment(kneeRPos, hipL, kneeLPos, 0.115, new THREE.Vector3(-0.18, -0.08, -1));
+              pushPointClearOfSegment(kneeRPos, kneeLPos, s.smoothFootL, 0.115, new THREE.Vector3(-0.18, -0.04, -1));
+            } else {
+              solveTwoBoneIK(hipR, s.smoothFootR, THIGH_LEN, SHIN_LEN, poleR, kneeRPos);
+              const tuckPoleL = new THREE.Vector3(kneeRPos.x + 0.035, kneeRPos.y - 0.065, kneeRPos.z - 0.115).sub(hipL).normalize();
+              poleL.lerp(tuckPoleL, kneeTuckW).normalize();
+              solveTwoBoneIK(hipL, s.smoothFootL, THIGH_LEN, SHIN_LEN, poleL, kneeLPos);
+              pushPointClearOfSegment(kneeLPos, hipR, kneeRPos, 0.115, new THREE.Vector3(0.18, -0.08, -1));
+              pushPointClearOfSegment(kneeLPos, kneeRPos, s.smoothFootR, 0.115, new THREE.Vector3(0.18, -0.04, -1));
+            }
+          } else {
+            solveTwoBoneIK(hipL, s.smoothFootL, THIGH_LEN, SHIN_LEN, poleL, kneeLPos);
+            solveTwoBoneIK(hipR, s.smoothFootR, THIGH_LEN, SHIN_LEN, poleR, kneeRPos);
+
+            pushPointClearOfSegment(kneeRPos, hipL, s.smoothFootL, 0.13, new THREE.Vector3(0, 0.15, 1));
+            if (isCorner && s.crossPhase === 'underpush' && s.underAnimT > 0.52) {
+              pushPointClearOfSegment(kneeLPos, hipR, s.smoothFootR, 0.13, new THREE.Vector3(0, 0.05, -1));
+            }
+          }
+
+          placeLimb(rig.thighL, hipL, kneeLPos);
+          placeLimb(rig.shinL, kneeLPos, s.smoothFootL);
+          rig.kneeL.position.copy(kneeLPos);
+
+          placeLimb(rig.thighR, hipR, kneeRPos);
+          placeLimb(rig.shinR, kneeRPos, s.smoothFootR);
+          rig.kneeR.position.copy(kneeRPos);
+
+          const skateBankRoll = -s.bankRad * 0.85;
+          rig.skateL.position.copy(s.smoothFootL);
+          rig.skateL.rotation.set(s.smoothFootPitchL, s.smoothFootYawL, skateBankRoll);
+          rig.skateR.position.copy(s.smoothFootR);
+          rig.skateR.rotation.set(s.smoothFootPitchR, s.smoothFootYawR, skateBankRoll);
+
+          const shoulderL = new THREE.Vector3(0.20, 0.42, 0.0).applyMatrix4(rig.torso.matrix);
+          const shoulderR = new THREE.Vector3(-0.20, 0.42, 0.0).applyMatrix4(rig.torso.matrix);
+          const tuckL = new THREE.Vector3(0.06, 0.10, -0.17).applyMatrix4(rig.torso.matrix);
+          const tuckR = new THREE.Vector3(-0.06, 0.09, -0.17).applyMatrix4(rig.torso.matrix);
+
+          const touchT = smoothstep01(s.iceTouchFactor);
+          const iceTargetL = new THREE.Vector3(shoulderL.x + 0.19, 0.042, shoulderL.z + 0.08);
+          clampReach(shoulderL, iceTargetL, UPPER_ARM_LEN + FOREARM_LEN - 0.015);
+
+          const targetHandL = new THREE.Vector3().lerpVectors(tuckL, iceTargetL, touchT);
+          targetHandL.x += Math.sin(touchT * Math.PI) * 0.24;
+          targetHandL.y = Math.max(0.042, targetHandL.y);
+
+          const targetHandR = tuckR.clone();
+
+          const handBlend = instant ? 1 : clamp(dt * 16, 0, 1);
+          s.smoothHandL.lerp(targetHandL, handBlend);
+          s.smoothHandR.lerp(targetHandR, handBlend);
+
+          clampReach(shoulderL, s.smoothHandL, UPPER_ARM_LEN + FOREARM_LEN - 0.012);
+          clampReach(shoulderR, s.smoothHandR, UPPER_ARM_LEN + FOREARM_LEN - 0.012);
+
+          const elbowPoleL = new THREE.Vector3(0.85, 0.18, -0.45).normalize();
+          const elbowPoleR = new THREE.Vector3(-0.85, 0.18, -0.45).normalize();
+          const elbowLPos = new THREE.Vector3();
+          const elbowRPos = new THREE.Vector3();
+          solveTwoBoneIK(shoulderL, s.smoothHandL, UPPER_ARM_LEN, FOREARM_LEN, elbowPoleL, elbowLPos);
+          solveTwoBoneIK(shoulderR, s.smoothHandR, UPPER_ARM_LEN, FOREARM_LEN, elbowPoleR, elbowRPos);
+
+          placeLimb(rig.upperArmL, shoulderL, elbowLPos);
+          placeLimb(rig.forearmL, elbowLPos, s.smoothHandL);
+          rig.elbowL.position.copy(elbowLPos);
+          orientGloveHand(rig.gloveL, elbowLPos, s.smoothHandL, _upY, touchT * -0.45);
+
+          placeLimb(rig.upperArmR, shoulderR, elbowRPos);
+          placeLimb(rig.forearmR, elbowRPos, s.smoothHandR);
+          rig.elbowR.position.copy(elbowRPos);
+          orientGloveHand(rig.gloveR, elbowRPos, s.smoothHandR, _upY, 0);
+
+          if (!instant && state.phase === 'racing' && touchT > 0.45 && s.smoothHandL.y < 0.12 && s.speed > 7.0) {
+            rig.root.updateMatrixWorld(true);
+            const worldHandL = _tmpD.copy(s.smoothHandL).applyMatrix4(rig.root.matrixWorld);
+            if (Math.random() < 0.55) {
+              emitIceSpray(worldHandL.x, 0.03, worldHandL.z, -s.vx * 0.25, -s.vz * 0.25, 2);
+            }
+            if (s.cfg.isPlayer && state.mode === 'play' && s.iceTouchAudioCooldown <= 0) {
+              playIceScrape(0.32);
+              s.iceTouchAudioCooldown = 0.28;
+            }
+          }
+
+          if (!instant && state.phase === 'racing' && s.speed > 3.5) {
+            rig.root.updateMatrixWorld(true);
+            if (s.smoothFootL.y <= ANKLE_ICE_Y + 0.025) {
+              const wl = new THREE.Vector3().copy(s.smoothFootL).applyMatrix4(rig.root.matrixWorld);
+              if (s.prevWorldFootL && wl.distanceToSquared(s.prevWorldFootL) > 0.04) {
+                addCarveSegment(s.prevWorldFootL.x, s.prevWorldFootL.z, wl.x, wl.z);
+                s.prevWorldFootL.copy(wl);
+              } else if (!s.prevWorldFootL) {
+                s.prevWorldFootL = wl;
+              }
+            } else {
+              s.prevWorldFootL = null;
+            }
+            if (s.smoothFootR.y <= ANKLE_ICE_Y + 0.025) {
+              const wr = new THREE.Vector3().copy(s.smoothFootR).applyMatrix4(rig.root.matrixWorld);
+              if (s.prevWorldFootR && wr.distanceToSquared(s.prevWorldFootR) > 0.04) {
+                addCarveSegment(s.prevWorldFootR.x, s.prevWorldFootR.z, wr.x, wr.z);
+                s.prevWorldFootR.copy(wr);
+              } else if (!s.prevWorldFootR) {
+                s.prevWorldFootR = wr;
+              }
+            } else {
+              s.prevWorldFootR = null;
+            }
+          }
+        }
+
+        // ============================================================
+        // 12. GAME FLOW, UI SYNC, HUD, CAMERA & MINIMAP
+        // ============================================================
+        let lastCountdownInt = 4;
+
+        function syncOptionButtons() {
+          document.querySelectorAll('.lap-opt-btn').forEach((btn) => {
+            const laps = Number(btn.dataset.laps);
+            if (laps === state.totalLaps) {
+              btn.className = 'lap-opt-btn py-2 rounded-xl border-2 border-sky-400 bg-sky-500/25 text-xs font-black text-white shadow-md transition';
+            } else {
+              btn.className = 'lap-opt-btn py-2 rounded-xl border border-slate-600/70 bg-slate-900/70 text-xs font-extrabold text-slate-300 hover:border-sky-400 transition';
+            }
+          });
+
+          const onCls = 'py-2 rounded-lg text-xs font-black bg-sky-500/30 border border-sky-400 text-white transition';
+          const offCls = 'py-2 rounded-lg text-xs font-bold bg-slate-800/70 border border-slate-700 text-slate-400 transition';
+
+          if (optAssistOn && optAssistOff) {
+            optAssistOn.className = state.assistEnabled ? onCls : offCls;
+            optAssistOff.className = !state.assistEnabled ? onCls : offCls;
+          }
+          if (optBlockDqOff && optBlockDqOn) {
+            optBlockDqOff.className = !state.blockDqEnabled ? onCls : offCls;
+            optBlockDqOn.className = state.blockDqEnabled ? onCls : offCls;
+          }
+          if (optFpsOff && optFpsOn) {
+            optFpsOff.className = !state.showFps ? onCls : offCls;
+            optFpsOn.className = state.showFps ? onCls : offCls;
+          }
+          if (btnAssistHud) {
+            btnAssistHud.textContent = state.assistEnabled ? '어시스트 ON' : '어시스트 OFF';
+            btnAssistHud.classList.toggle('text-emerald-300', state.assistEnabled);
+            btnAssistHud.classList.toggle('text-slate-400', !state.assistEnabled);
+          }
+          if (btnBlockDqHud) {
+            btnBlockDqHud.textContent = state.blockDqEnabled ? '블록실격 ON' : '블록실격 OFF';
+            btnBlockDqHud.classList.toggle('text-rose-300', state.blockDqEnabled);
+            btnBlockDqHud.classList.toggle('text-slate-300', !state.blockDqEnabled);
+          }
+          if (btnFpsHud) {
+            btnFpsHud.textContent = state.showFps ? '📊 FPS ON' : '📊 FPS OFF';
+            btnFpsHud.classList.toggle('text-emerald-300', state.showFps);
+            btnFpsHud.classList.toggle('text-slate-300', !state.showFps);
+          }
+          if (elHudFpsBadge) {
+            elHudFpsBadge.classList.toggle('hidden', !state.showFps);
+          }
+        }
+
+        function syncAudioButton() {
+          if (!btnAudioHud) return;
+          btnAudioHud.textContent = state.audioEnabled ? '🔊 소리 ON' : '🔇 소리 OFF';
+        }
+
+        function syncCameraButton() {
+          if (!camLabelText) return;
+          camLabelText.textContent = state.camView === 'chase' ? '3D 추격' : (state.camView === 'broadcast' ? '중계 뷰' : '전체 코스');
+        }
+
+        function syncSpectateFocusButtons() {
+          document.querySelectorAll('.spec-focus-btn').forEach((btn) => {
+            const active = btn.dataset.focus === state.spectateFocus;
+            btn.className = active
+              ? 'spec-focus-btn shrink-0 px-3 py-2 rounded-xl bg-amber-500/30 border border-amber-400/70 text-xs font-extrabold text-amber-200 transition'
+              : 'spec-focus-btn shrink-0 px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-600/60 text-xs font-bold text-slate-200 hover:bg-slate-700 transition';
+          });
+        }
+
+        function cycleCamera() {
+          if (state.camView === 'chase') state.camView = 'broadcast';
+          else if (state.camView === 'broadcast') state.camView = 'overview';
+          else state.camView = 'chase';
+          state.orbitYawOffset = 0;
+          state.orbitPitchOffset = 0;
+          syncCameraButton();
+        }
+
+        function startRace(mode) {
+          ensureAudio();
+          setSettingsOpen(false);
+          if (isMobileDevice && !isFullscreen()) {
+            requestAppFullscreen();
+          }
+          state.mode = mode;
+          state.phase = 'countdown';
+          state.raceTime = 0;
+          state.countdownTimer = 2.6;
+          lastCountdownInt = 4;
+          state.orbitYawOffset = 0;
+          state.orbitPitchOffset = 0;
+          state.camView = mode === 'spectate' ? 'broadcast' : 'chase';
+
+          resetSkaters();
+          elStartOverlay.classList.add('hidden');
+          elFinishOverlay.classList.add('hidden');
+          elHud.classList.remove('hidden');
+          elCountdownBanner.classList.remove('hidden');
+          elCountdownText.textContent = '3';
+
+          if (mode === 'play') {
+            elTouchControls.classList.remove('hidden');
+            elSpectateBar.classList.add('hidden');
+          } else {
+            elTouchControls.classList.add('hidden');
+            elSpectateBar.classList.remove('hidden');
+            syncSpectateFocusButtons();
+          }
+          syncCameraButton();
+          handleResize();
+        }
+
+        function returnToMenu() {
+          setSettingsOpen(false);
+          state.phase = 'menu';
+          state.camView = 'overview';
+          elHud.classList.add('hidden');
+          elTouchControls.classList.add('hidden');
+          elSpectateBar.classList.add('hidden');
+          elCountdownBanner.classList.add('hidden');
+          elFinishOverlay.classList.add('hidden');
+          elStartOverlay.classList.remove('hidden');
+          resetSkaters();
+        }
+
+        function showFinishOverlay(wasDq = false) {
+          setSettingsOpen(false);
+          state.phase = 'finished';
+          const sorted = getSortedStandings();
+          const playerRank = sorted.findIndex((sk) => sk.cfg.isPlayer) + 1;
+
+          if (state.mode === 'spectate') {
+            elFinishBadge.textContent = 'SPECTATE COMPLETE';
+            elFinishTitle.textContent = `🏆 우승: ${sorted[0].cfg.name}`;
+            elFinishSub.textContent = 'AI 선수들의 111.12m 쇼트트랙 레이스가 종료되었습니다.';
+          } else if (wasDq) {
+            elFinishBadge.textContent = 'PENALTY (DQ)';
+            elFinishTitle.textContent = '코너 블록 침범 실격';
+            elFinishSub.textContent = '코너에서 블록 바깥쪽 라인을 유지하거나 블록 실격 옵션을 꺼보세요.';
+          } else {
+            elFinishBadge.textContent = playerRank === 1 ? '🥇 GOLD MEDAL' : `RANK #${playerRank}`;
+            elFinishTitle.textContent = playerRank === 1 ? '1위 금메달 완주!' : `${playerRank}위 완주!`;
+            elFinishSub.textContent = '직선 무릎 리커버리 전환과 코너 SPACE + A→D 리듬으로 최고 기록에 도전하세요.';
+          }
+
+          elFinishStandings.innerHTML = sorted.map((sk, idx) => {
+            const timeStr = sk.dq ? 'PEN' : (sk.finished ? formatTime(sk.finishTime) : `LAP ${Math.min(state.totalLaps, sk.lap)}`);
+            return `<div class="flex items-center justify-between rounded-xl ${sk.cfg.isPlayer ? 'bg-sky-500/20 border border-sky-400/50' : 'bg-slate-900/75'} px-3 py-2 text-xs font-bold">
+              <span>${idx + 1}위 · ${sk.cfg.name}</span>
+              <span class="tabular-nums text-slate-300">${timeStr}</span>
+            </div>`;
+          }).join('');
+
+          elFinishOverlay.classList.remove('hidden');
+        }
+
+        function formatTime(sec) {
+          const s = Math.max(0, sec || 0);
+          const mins = Math.floor(s / 60);
+          const rem = s - mins * 60;
+          const whole = Math.floor(rem);
+          const cs = Math.floor((rem - whole) * 100);
+          return `${String(mins).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+        }
+
+        function getFocusSkater() {
+          if (state.mode === 'spectate') {
+            if (state.spectateFocus === 'leader') {
+              return getSortedStandings()[0] || skaters[0];
+            }
+            const idx = Number(state.spectateFocus);
+            if (!Number.isNaN(idx) && skaters[idx]) return skaters[idx];
+          }
+          return skaters[0];
+        }
+
+        function updateHUD(dt) {
+          if (state.noticeTimer > 0) {
+            state.noticeTimer -= dt;
+            if (state.noticeTimer <= 0 && elNotice) {
+              elNotice.classList.remove('opacity-100');
+              elNotice.classList.add('opacity-0');
+            }
+          }
+
+          const focus = getFocusSkater();
+          const sorted = getSortedStandings();
+          const rank = sorted.indexOf(focus) + 1;
+          const kmh = (focus.speed * 3.6).toFixed(1);
+          const timeStr = formatTime(state.raceTime);
+
+          elHudRank.innerHTML = `${rank}<span class="text-[10px] sm:text-xs font-bold text-slate-300">/${skaters.length}</span>`;
+          elHudLap.textContent = `${Math.min(state.totalLaps, focus.lap)}/${state.totalLaps}`;
+          if (elHudTime) elHudTime.textContent = timeStr;
+          if (elHudTimeMobile) elHudTimeMobile.textContent = timeStr;
+          elHudSpeed.textContent = kmh;
+
+          const stamPct = Math.round(clamp(focus.stamina, 0, 100));
+          if (elHudStaminaVal) elHudStaminaVal.textContent = `${stamPct}%`;
+          elHudStaminaBar.style.width = `${stamPct}%`;
+
+          const pushPct = focus.jjikgi.active
+            ? Math.round(focus.jjikgi.t * 100)
+            : focus.inCornerPosture
+              ? Math.round((focus.crossPhase === 'underpush' ? focus.underAnimT : focus.crossAnimT) * 100)
+              : Math.round(focus.pushProgress * 100);
+          elHudPushBar.style.width = `${pushPct}%`;
+
+          const m = getTrackMetrics(focus.x, focus.z);
+          if (btnCrossEl) {
+            btnCrossEl.classList.toggle('corner-hint', state.mode === 'play' && state.phase === 'racing' && m.nearCorner && !input.cross);
+          }
+
+          if (focus.dq) elHudStateTag.textContent = '실격 (PEN)';
+          else if (focus.inCornerPosture) {
+            const leanDeg = Math.round(Math.max(0, focus.bankRad) * (180 / Math.PI));
+            elHudStateTag.textContent = `코너 ${focus.centripetalG.toFixed(1)}G · ${leanDeg}°`;
+          } else if (focus.jjikgi.active) {
+            elHudStateTag.textContent = focus.jjikgi.t >= 0.85 ? '무릎 리커버리' : '직선 리커버리';
+          } else if (focus.pushFoot) {
+            elHudStateTag.textContent = focus.pushFoot === 'R' ? '오른발 푸시' : '왼발 푸시';
+          } else {
+            elHudStateTag.textContent = '글라이딩';
+          }
+        }
+
+        function updateCamera(dt) {
+          const focus = getFocusSkater();
+          const targetFov = state.phase === 'menu' ? 48 : (50 + clamp((focus.speed / 17.5) * 13, 0, 13));
+          camera.fov = lerp(camera.fov, targetFov, clamp(dt * 4.8, 0, 1));
+          camera.updateProjectionMatrix();
+
+          const wantPos = new THREE.Vector3();
+          const lookAtPos = new THREE.Vector3(focus.x, 0.85, focus.z);
+
+          if (state.phase === 'menu') {
+            const t = performance.now() * 0.00018;
+            wantPos.set(Math.sin(t) * 14, 14.5, 24.5);
+            lookAtPos.set(0, 0.5, 5.5);
+          } else if (state.camView === 'overview') {
+            wantPos.set(0, 32, 34);
+            lookAtPos.set(0, 0, 0);
+          } else if (state.camView === 'broadcast') {
+            wantPos.set(focus.x * 0.45, 7.2 + state.orbitPitchOffset * 8, 21.0);
+          } else {
+            const dist = 5.2;
+            const yaw = focus.angle + Math.PI + state.orbitYawOffset;
+            wantPos.set(
+              focus.x + Math.cos(yaw) * dist,
+              2.55 + state.orbitPitchOffset * 3.0,
+              focus.z + Math.sin(yaw) * dist
+            );
+            lookAtPos.set(focus.x + Math.cos(focus.angle) * 2.2, 0.72, focus.z + Math.sin(focus.angle) * 2.2);
+          }
+
+          camera.position.lerp(wantPos, clamp(dt * 5.2, 0, 1));
+          camera.lookAt(lookAtPos);
+        }
+
+        function drawRoundedBox(ctx, x, y, w, h, r) {
+          ctx.beginPath();
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(x, y, w, h, r);
+          } else {
+            const rr = Math.min(r, w * 0.5, h * 0.5);
+            ctx.moveTo(x + rr, y);
+            ctx.arcTo(x + w, y, x + w, y + h, rr);
+            ctx.arcTo(x + w, y + h, x, y + h, rr);
+            ctx.arcTo(x, y + h, x, y, rr);
+            ctx.arcTo(x, y, x + w, y, rr);
+            ctx.closePath();
+          }
+        }
+
+        let minimapAccum = 0;
+
+        function drawMinimap(dt) {
+          const w = stageWrap.clientWidth || window.innerWidth;
+          const hideMap = state.phase === 'menu' || (state.settingsOpen && w < 1024);
+          minimapCanvas.classList.toggle('hidden', hideMap);
+          if (hideMap) return;
+
+          minimapAccum += dt;
+          if (minimapAccum < 0.05) return;
+          minimapAccum = 0;
+
+          const mw = minimapSize.w;
+          const mh = minimapSize.h;
+          const compact = mw < 100;
+
+          minimapCtx.clearRect(0, 0, mw, mh);
+          minimapCtx.save();
+          minimapCtx.fillStyle = compact ? 'rgba(9, 18, 34, 0.55)' : 'rgba(10, 18, 34, 0.65)';
+          minimapCtx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
+          minimapCtx.lineWidth = 1;
+          drawRoundedBox(minimapCtx, 0.5, 0.5, mw - 1, mh - 1, compact ? 9 : 11);
+          minimapCtx.fill();
+          minimapCtx.stroke();
+
+          minimapCtx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
+          minimapCtx.lineWidth = compact ? 1.5 : 2;
+          const padX = compact ? 9 : 12;
+          const padY = compact ? 8 : 11;
+          drawRoundedBox(minimapCtx, padX, padY, mw - padX * 2, mh - padY * 2, compact ? 12 : 16);
+          minimapCtx.stroke();
+
+          for (let i = 0; i < skaters.length; i++) {
+            const s = skaters[i];
+            const px = mw / 2 + (s.x / (TRACK.rinkHalfX * 1.15)) * (mw / 2 - (compact ? 7 : 9));
+            const py = mh / 2 + (s.z / (TRACK.rinkHalfZ * 1.25)) * (mh / 2 - (compact ? 7 : 9));
+            minimapCtx.fillStyle = '#' + s.cfg.accentColor.toString(16).padStart(6, '0');
+            minimapCtx.beginPath();
+            minimapCtx.arc(px, py, s.cfg.isPlayer ? (compact ? 3.4 : 4) : (compact ? 2.4 : 3), 0, Math.PI * 2);
+            minimapCtx.fill();
+          }
+          minimapCtx.restore();
+        }
+
+        // ============================================================
+        // 13. UI BUTTON EVENT LISTENERS
+        // ============================================================
+        document.querySelectorAll('.lap-opt-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            ensureAudio();
+            state.totalLaps = Number(btn.dataset.laps) || 9;
+            syncOptionButtons();
+          });
+        });
+
+        optAssistOn.addEventListener('click', () => {
+          ensureAudio();
+          state.assistEnabled = true;
+          syncOptionButtons();
+        });
+        optAssistOff.addEventListener('click', () => {
+          ensureAudio();
+          state.assistEnabled = false;
+          syncOptionButtons();
+        });
+        optBlockDqOff.addEventListener('click', () => {
+          ensureAudio();
+          state.blockDqEnabled = false;
+          syncOptionButtons();
+        });
+        optBlockDqOn.addEventListener('click', () => {
+          ensureAudio();
+          state.blockDqEnabled = true;
+          syncOptionButtons();
+        });
+        optFpsOff.addEventListener('click', () => {
+          ensureAudio();
+          state.showFps = false;
+          syncOptionButtons();
+        });
+        optFpsOn.addEventListener('click', () => {
+          ensureAudio();
+          state.showFps = true;
+          syncOptionButtons();
+        });
+
+        document.getElementById('btnStartPlay').addEventListener('click', () => startRace('play'));
+        document.getElementById('btnStartSpectate').addEventListener('click', () => startRace('spectate'));
+        document.getElementById('btnRetryRace').addEventListener('click', () => startRace(state.mode));
+        document.getElementById('btnFinishMenu').addEventListener('click', returnToMenu);
+
+        if (btnSettingsToggle) {
+          btnSettingsToggle.addEventListener('click', (e) => {
+            e.stopPropagation();
+            ensureAudio();
+            setSettingsOpen(!state.settingsOpen);
+          });
+        }
+
+        btnCamHud.addEventListener('click', () => {
+          ensureAudio();
+          cycleCamera();
+        });
+        btnAssistHud.addEventListener('click', () => {
+          ensureAudio();
+          state.assistEnabled = !state.assistEnabled;
+          syncOptionButtons();
+          showNotice(state.assistEnabled ? '코스 라인 어시스트 ON' : '코스 라인 어시스트 OFF', 1.2);
+        });
+        btnBlockDqHud.addEventListener('click', () => {
+          ensureAudio();
+          state.blockDqEnabled = !state.blockDqEnabled;
+          syncOptionButtons();
+          showNotice(state.blockDqEnabled ? '코너 블록 실격 ON' : '코너 블록 실격 OFF (계속 진행)', 1.2);
+        });
+        btnAudioHud.addEventListener('click', () => {
+          state.audioEnabled = !state.audioEnabled;
+          if (state.audioEnabled) {
+            ensureAudio();
+            playTone(740, 0.12, 'triangle', 0.14);
+            showNotice('🔊 소리 ON (테스트음 재생)', 1.2);
+          } else {
+            showNotice('🔇 소리 OFF', 1.0);
+          }
+          syncAudioButton();
+        });
+        btnFpsHud.addEventListener('click', () => {
+          ensureAudio();
+          state.showFps = !state.showFps;
+          syncOptionButtons();
+          showNotice(state.showFps ? '📊 FPS 표시 ON' : '📊 FPS 표시 OFF', 1.1);
+        });
+        btnFullscreenHud.addEventListener('click', () => {
+          ensureAudio();
+          toggleFullscreen();
+          setSettingsOpen(false);
+        });
+        btnResetHud.addEventListener('click', () => startRace(state.mode));
+        btnMenuHud.addEventListener('click', returnToMenu);
+
+        document.getElementById('btnSpecPlayerCam').addEventListener('click', () => {
+          ensureAudio();
+          state.camView = state.camView === 'chase' ? 'broadcast' : 'chase';
+          state.orbitYawOffset = 0;
+          state.orbitPitchOffset = 0;
+          syncCameraButton();
+        });
+        document.getElementById('btnSpecOverview').addEventListener('click', () => {
+          ensureAudio();
+          state.camView = 'overview';
+          syncCameraButton();
+        });
+        document.querySelectorAll('.spec-focus-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            ensureAudio();
+            state.spectateFocus = btn.dataset.focus;
+            syncSpectateFocusButtons();
+          });
+        });
+        document.getElementById('btnSpecPlayNow').addEventListener('click', () => startRace('play'));
+
+        // ============================================================
+        // 14. MAIN ANIMATION & SIMULATION LOOP + FPS MONITOR
+        // ============================================================
+        let prevTime = performance.now();
+        let fpsFrames = 0;
+        let fpsAccum = 0;
+        let lowFpsStreak = 0;
+        let mobileShadowDisabled = false;
+
+        function updateFpsMonitor(rawDt) {
+          fpsFrames++;
+          fpsAccum += rawDt;
+          if (fpsAccum < 0.35) return;
+
+          const fps = Math.round(fpsFrames / fpsAccum);
+          const ms = Math.round((fpsAccum / fpsFrames) * 1000);
+          fpsFrames = 0;
+          fpsAccum = 0;
+
+          if (state.showFps && elHudFpsBadge) {
+            elHudFpsBadge.textContent = `${fps} FPS`;
+            elHudFpsBadge.title = `프레임 시간: ${ms}ms`;
+            elHudFpsBadge.classList.remove('text-emerald-300', 'border-emerald-400/50', 'text-amber-300', 'border-amber-400/50', 'text-rose-300', 'border-rose-400/50');
+            if (fps >= 48) {
+              elHudFpsBadge.classList.add('text-emerald-300', 'border-emerald-400/50');
+            } else if (fps >= 30) {
+              elHudFpsBadge.classList.add('text-amber-300', 'border-amber-400/50');
+            } else {
+              elHudFpsBadge.classList.add('text-rose-300', 'border-rose-400/50');
+            }
+          }
+
+          if (isMobileDevice && state.phase === 'racing') {
+            if (fps < 28) {
+              lowFpsStreak++;
+              if (lowFpsStreak >= 4) {
+                lowFpsStreak = 0;
+                if (!mobileShadowDisabled) {
+                  mobileShadowDisabled = true;
+                  renderer.shadowMap.enabled = false;
+                  dirLight.castShadow = false;
+                  scene.traverse((obj) => {
+                    if (obj.material) obj.material.needsUpdate = true;
+                  });
+                } else if (mobileQualityScale > 0.78) {
+                  mobileQualityScale = Math.max(0.75, mobileQualityScale - 0.14);
+                  handleResize();
+                }
+              }
+            } else {
+              lowFpsStreak = Math.max(0, lowFpsStreak - 1);
+            }
+          }
+        }
+
+        function animate(now) {
+          requestAnimationFrame(animate);
+          const rawDt = Math.max(0.001, (now - prevTime) / 1000);
+          const dt = Math.min(0.05, rawDt);
+          prevTime = now;
+
+          updateFpsMonitor(rawDt);
+
+          if (state.phase === 'countdown') {
+            state.countdownTimer -= dt;
+            const cInt = Math.ceil(state.countdownTimer);
+            if (cInt > 0 && cInt !== lastCountdownInt) {
+              lastCountdownInt = cInt;
+              elCountdownText.textContent = String(cInt);
+              playTone(520, 0.12, 'sine', 0.11);
+            }
+            if (state.countdownTimer <= 0) {
+              state.phase = 'racing';
+              elCountdownText.textContent = 'GO!';
+              playTone(980, 0.24, 'triangle', 0.15);
+              setTimeout(() => {
+                if (state.phase === 'racing') elCountdownBanner.classList.add('hidden');
+              }, 450);
+            }
+            for (let i = 0; i < skaters.length; i++) {
+              updateSkaterRig(skaters[i], dt, false);
+            }
+            updateHUD(dt);
+          } else if (state.phase === 'racing') {
+            state.raceTime += dt;
+            for (let i = 0; i < skaters.length; i++) {
+              if (i === 0 && state.mode === 'play') {
+                updatePlayer(dt);
+              } else {
+                updateAI(skaters[i], dt);
+              }
+            }
+            resolveSkaterCollisions();
+            for (let i = 0; i < skaters.length; i++) {
+              updateLapAndBounds(skaters[i], dt);
+              updateSkaterBodyDynamics(skaters[i], dt);
+              updateSkaterRig(skaters[i], dt, false);
+            }
+            if (state.mode === 'spectate' && skaters.some((sk) => sk.finished)) {
+              showFinishOverlay(false);
+            }
+            updateHUD(dt);
+          } else if (state.phase === 'finished') {
+            for (let i = 0; i < skaters.length; i++) {
+              const s = skaters[i];
+              s.speed = Math.max(0, s.speed - 2.4 * dt);
+              s.x += Math.cos(s.angle) * s.speed * dt;
+              s.z += Math.sin(s.angle) * s.speed * dt;
+              updateSkaterBodyDynamics(s, dt);
+              updateSkaterRig(s, dt, false);
+            }
+            updateHUD(dt);
+          } else {
+            for (let i = 0; i < skaters.length; i++) {
+              updateSkaterRig(skaters[i], dt, false);
+            }
+          }
+
+          updateSpray(dt);
+          updateCamera(dt);
+          renderer.render(scene, camera);
+          drawMinimap(dt);
+        }
+
+        syncOptionButtons();
+        syncAudioButton();
+        syncFullscreenButton();
+        syncCameraButton();
+        resetSkaters();
+        requestAnimationFrame(animate);
+      } catch (err) {
+        const errOverlay = document.getElementById('errorOverlay');
+        const errMsg = document.getElementById('errorMsg');
+        if (errOverlay && errMsg) {
+          errMsg.textContent = (err && err.stack) ? err.stack : String(err);
+          errOverlay.classList.remove('hidden');
+        }
+      }
+    });
+  </script>
+</body>
+</html>
