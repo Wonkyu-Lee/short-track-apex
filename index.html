@@ -6,9 +6,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>SHORT TRACK: APEX (쇼트트랙: 에이펙스)</title>
-  <script type="module" crossorigin src="./assets/index-CRYCEdSt.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/three-Ccbf5w9G.js">
-  <link rel="stylesheet" crossorigin href="./assets/index-9giLw2-t.css">
+  <script type="module" crossorigin src="./assets/index-s5xwsDiq.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/three-CxsIbAm6.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-BAjtb2F3.css">
 </head>
 <body>
   <div id="stageWrap">
@@ -50,13 +50,16 @@
           <!-- Row 2: Slim Stamina & Push/Recovery Micro-Bars + State -->
           <div class="flex items-center gap-2">
             <span id="hudStateTag" class="text-[10px] sm:text-[11px] font-extrabold text-sky-300 truncate max-w-[96px] sm:max-w-[130px]">글라이딩</span>
+            <span id="hudDraftBadge" class="hidden px-1.5 py-0.5 rounded bg-cyan-500/25 border border-cyan-300/70 text-[9px] font-black text-cyan-200 leading-none shrink-0">💨 슬립</span>
+            <span id="hudSlingshotBadge" class="hidden px-1.5 py-0.5 rounded bg-amber-500/25 border border-amber-300/75 text-[9px] font-black text-amber-200 leading-none tabular-nums shrink-0">⚡ 0%</span>
             <div class="flex items-center gap-1.5 flex-1 min-w-[84px] sm:min-w-[140px]">
               <div class="flex-1 flex flex-col gap-0.5">
-                <div class="w-full h-1.5 bg-slate-900/80 rounded-full overflow-hidden" title="근지구력">
+                <div id="hudStaminaWrap" class="w-full h-1.5 bg-slate-900/80 rounded-full overflow-hidden transition-shadow duration-150" title="근지구력">
                   <div id="hudStaminaBar" class="h-full bg-gradient-to-r from-amber-400 via-emerald-400 to-sky-400 transition-all duration-75" style="width:100%"></div>
                 </div>
-                <div class="w-full h-1 bg-slate-900/80 rounded-full overflow-hidden" title="푸시 신전 / 리커버리">
-                  <div id="hudPushBar" class="h-full bg-gradient-to-r from-sky-400 to-fuchsia-400 transition-all duration-75" style="width:0%"></div>
+                <div class="relative w-full h-1.5 bg-slate-900/80 rounded-full overflow-hidden" title="푸시 신전 / 리커버리 스윗스팟">
+                  <div id="hudPushBar" class="h-full bg-gradient-to-r from-sky-400 to-fuchsia-400" style="width:0%"></div>
+                  <div id="hudSweetSpotZone" class="hidden absolute inset-y-0 bg-amber-300/45 border-x border-amber-200/95 pointer-events-none" style="left:68%;width:30%"></div>
                 </div>
               </div>
               <span id="hudStaminaVal" class="text-[9px] sm:text-[10px] font-bold text-slate-300 tabular-nums hidden sm:inline">100%</span>
@@ -120,6 +123,9 @@
         </div>
       </div>
     </div>
+
+    <!-- Screen-Space Callout Layer (Perfect Push / Apex Slingshot Typography) -->
+    <div id="calloutLayer" class="fixed inset-0 z-20 pointer-events-none overflow-hidden"></div>
 
     <!-- Countdown Banner -->
     <div id="countdownBanner" class="hidden fixed inset-0 z-25 pointer-events-none flex items-center justify-center">
